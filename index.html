@@ -49,13 +49,21 @@
       <div id="content"></div>
     </main>
     <nav class="mobile-nav" aria-label="Navigation mobile">
-      <button data-page="home" class="active">Accueil</button><button data-page="invitations">Invitations <span id="mobile-invite-count"></span></button><button data-page="history">Historique</button>
-      <button data-page="ranking">Top 10</button>
-      <button data-page="colleagues">Collègues <span id="mobile-online-count"></span></button>
-      <button data-page="notifications">Alertes <span id="mobile-notification-count"></span></button>
-      <button id="mobile-profile" type="button">Profil</button>
+      <button data-page="home" class="active"><span class="mobile-nav-icon">⌂</span><span class="mobile-nav-label">Accueil</span></button>
+      <button data-page="invitations"><span class="mobile-nav-icon">✉<span class="badge" id="mobile-invite-count"></span></span><span class="mobile-nav-label">Invitations</span></button>
+      <button data-page="colleagues"><span class="mobile-nav-icon">👥<span class="badge" id="mobile-online-count"></span></span><span class="mobile-nav-label">Collègues</span></button>
+      <button data-page="notifications"><span class="mobile-nav-icon">♧<span class="badge" id="mobile-notification-count"></span></span><span class="mobile-nav-label">Alertes</span></button>
+      <button id="mobile-more" type="button"><span class="mobile-nav-icon">⋯</span><span class="mobile-nav-label">Plus</span></button>
     </nav>
   </div>
+  <dialog id="more-menu">
+    <div class="dialog-heading"><div><h2>Plus</h2><p id="more-profile-name"></p></div><button type="button" class="close" data-close="more-menu" aria-label="Fermer">×</button></div>
+    <div class="more-menu-list">
+      <button type="button" class="secondary wide" data-page="history">◷ Historique</button>
+      <button type="button" class="secondary wide" data-page="ranking">★ Top 10 des bouffonneurs</button>
+      <button type="button" class="secondary wide danger" id="mobile-logout">Se déconnecter</button>
+    </div>
+  </dialog>
   <dialog id="create-dialog">
     <form id="create-form">
       <div class="dialog-heading"><div><h2>Préparer une bouffonade ✨</h2><p>Une pause improvisée ou prévue à l’avance.</p></div><button type="button" class="close" data-close="create-dialog" aria-label="Fermer">×</button></div>

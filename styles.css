@@ -109,8 +109,11 @@ dialog .hint { margin-top: 14px; line-height: 1.5; }
   .heading { display: block; margin: 30px 0 22px; }
   .heading .primary { margin-top: 18px; width: 100%; }
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mobile-nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-around; gap: 6px; overflow-x: auto; padding: 8px 4px; background: white; border-top: 1px solid #d8dee9; }
-  .mobile-nav button { flex: 0 0 auto; padding: 8px 2px; border: 0; background: transparent; color: #5d6a80; font-size: 11px; font-weight: 600; }
+  .mobile-nav { position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(5, 1fr); background: white; border-top: 1px solid #d8dee9; padding-bottom: env(safe-area-inset-bottom, 0); }
+  .mobile-nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 10px 2px; border: 0; background: transparent; color: #5d6a80; font-size: 11px; font-weight: 600; line-height: 1.1; }
+  .mobile-nav-icon { position: relative; font-size: 18px; }
+  .mobile-nav-icon .badge { position: absolute; top: -6px; right: -10px; font-size: 10px; }
   .mobile-nav button.active { color: #2f6fea; }
+  .more-menu-list { display: grid; gap: 10px; margin-top: 18px; }
   #message:not(:empty) { bottom: 65px; }
 }

@@ -136,6 +136,7 @@ function section(title, events, empty) {
 function render() {
   $("#profile-name").textContent = profile;
   $("#profile-top").textContent = profile;
+  $("#more-profile-name").textContent = `Connecté·e en tant que ${profile}`;
   const pending = state.events.filter((event) => event.status !== "finished" &&
     event.invitees.some((item) => same(item.name, profile) && item.status === "pending"));
   $("#invite-count").textContent = pending.length ? `(${pending.length})` : "";
@@ -294,11 +295,16 @@ async function logout() {
   await refresh();
 }
 $("#change-profile").addEventListener("click", logout);
-$("#mobile-profile").addEventListener("click", logout);
 document.querySelectorAll("[data-page]").forEach((button) => button.addEventListener("click", () => {
   page = button.dataset.page;
   render();
 }));
+$("#mobile-more").addEventListener("click", () => $("#more-menu").showModal());
+document.querySelectorAll("#more-menu [data-page]").forEach((button) => button.addEventListener("click", () => $("#more-menu").close()));
+$("#mobile-logout").addEventListener("click", async () => {
+  $("#more-menu").close();
+  await logout();
+});
 document.querySelectorAll("#filters input, #filters select").forEach((input) => input.addEventListener("input", render));
 $("#open-create").addEventListener("click", () => $("#create-dialog").showModal());
 document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => $(`#${button.dataset.close}`).close()));
