@@ -1,0 +1,19 @@
+services:
+  bouffonade:
+    build: .
+    container_name: bouffonade
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - ./data:/app/data
+    environment:
+      PORT: "4173"
+      HOST: "0.0.0.0"
+      BOUFFONADE_DATA: "/app/data/bouffonades.json"
+      BASE_PATH: "/"
+      PUBLIC_PATH: "/bouffonade/"
+      ALLOWED_HOSTS: "127.0.0.1:4173,localhost:4173,server.taildf6ab1.ts.net:10000"
+      ALLOWED_ORIGINS: "http://127.0.0.1:4173,http://localhost:4173,https://server.taildf6ab1.ts.net:10000"
+      COOKIE_SECURE: "true"

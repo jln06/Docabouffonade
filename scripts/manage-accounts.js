@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// Gestion des comptes Bouffonade, hors serveur web (à exécuter sur l'hôte, pas exposé en HTTP).
+// Usage :
+//   node scripts/manage-accounts.js invite "Prénom Nom"
+//     → réserve le nom ; la personne crée elle-même son mot de passe dans l'appli (première connexion).
+//   node scripts/manage-accounts.js add "Prénom Nom" "mot de passe"
+//     → crée directement le compte avec un mot de passe choisi par toi.
+//   node scripts/manage-accounts.js reset-password "Prénom Nom" "nouveau mot de passe"
+//   node scripts/manage-accounts.js remove "Prénom Nom"
+//   node scripts/manage-accounts.js list
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
+const DATA_FILE = process.env.BOUFFONADE_DATA || path.join(__dirname, "..", "data", "bouffonades.json");
+
+function load() {
+  if (!fs.existsSync(DATA_FILE)) return { accounts: [], events: [], notifications: [], preferences: {}, sessions: [] };
+  return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+}
+
+function save(data) {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  const temporary = DATA_FILE + ".tmp";
+  fs.writeFileSync(temporary, JSON.stringify(data, null, 2), "utf8");
+  fs.renameSync(temporary, DATA_FILE);
+}
+
+function key(value) {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr");
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64);
+  return { salt: salt.toString("hex"), hash: hash.toString("hex") };
+}
+
+function requireName(value) {
+  if (!value || value.trim().length < 3 || !value.trim().includes(" ")) {
+    throw new Error("Indique un prénom et un nom (ex. \"Camille Martin\").");
+  }
+  return value.trim().replace(/\s+/g, " ");
+}
+
+function requirePassword(value) {
+  if (!value || value.length < 8) throw new Error("Le mot de passe doit contenir au moins 8 caractères.");
+  return value;
+}
+
+const [, , command, arg1, arg2] = process.argv;
+const data = load();
+if (!Array.isArray(data.accounts)) data.accounts = [];
+
+if (command === "invite") {
+  const accountName = requireName(arg1);
+  if (data.accounts.some((account) => key(account.name) === key(accountName))) {
+    throw new Error(`Un compte "${accountName}" existe déjà.`);
+  }
+  data.accounts.push({ name: accountName, salt: null, hash: null, createdAt: new Date().toISOString() });
+  save(data);
+  console.log(`Invitation créée pour : ${accountName}. Cette personne crée son mot de passe dans l'appli (« Première connexion »).`);
+} else if (command === "add") {
+  const accountName = requireName(arg1);
+  const password = requirePassword(arg2);
+  if (data.accounts.some((account) => key(account.name) === key(accountName))) {
+    throw new Error(`Un compte "${accountName}" existe déjà.`);
+  }
+  const { salt, hash } = hashPassword(password);
+  data.accounts.push({ name: accountName, salt, hash, createdAt: new Date().toISOString() });
+  save(data);
+  console.log(`Compte créé : ${accountName}`);
+} else if (command === "reset-password") {
+  const accountName = requireName(arg1);
+  const password = requirePassword(arg2);
+  const account = data.accounts.find((item) => key(item.name) === key(accountName));
+  if (!account) throw new Error(`Aucun compte "${accountName}".`);
+  const { salt, hash } = hashPassword(password);
+  account.salt = salt;
+  account.hash = hash;
+  save(data);
+  console.log(`Mot de passe réinitialisé pour : ${account.name}`);
+} else if (command === "remove") {
+  const accountName = requireName(arg1);
+  const before = data.accounts.length;
+  data.accounts = data.accounts.filter((item) => key(item.name) !== key(accountName));
+  if (data.accounts.length === before) throw new Error(`Aucun compte "${accountName}".`);
+  save(data);
+  console.log(`Compte supprimé : ${accountName}`);
+} else if (command === "list") {
+  if (!data.accounts.length) console.log("Aucun compte.");
+  for (const account of data.accounts) {
+    const pending = account.hash ? "" : " (en attente de première connexion)";
+    console.log(`- ${account.name}${pending} (créé le ${account.createdAt || "?"})`);
+  }
+} else {
+  console.log("Usage : node scripts/manage-accounts.js <invite|add|reset-password|remove|list> \"Prénom Nom\" [mot de passe]");
+  process.exitCode = 1;
+}

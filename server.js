@@ -1,0 +1,514 @@
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { ranking } = require("./ranking");
+const { statistics } = require("./statistics");
+
+const PORT = Number(process.env.PORT || 4173);
+const DATA_FILE = process.env.BOUFFONADE_DATA || path.join(__dirname, "data", "bouffonades.json");
+// BASE_PATH : chemin tel que reçu par ce processus (après un éventuel retrait du préfixe par un proxy).
+// PUBLIC_PATH : chemin tel que vu par le navigateur (sert à la balise <base> et à la portée du cookie).
+// Les deux diffèrent derrière un proxy qui retire le préfixe (ex. Tailscale Serve --set-path).
+const BASE_PATH = (process.env.BASE_PATH || "/").replace(/\/+$/, "") + "/";
+const PUBLIC_PATH = (process.env.PUBLIC_PATH || BASE_PATH).replace(/\/+$/, "") + "/";
+const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS || `127.0.0.1:${PORT},localhost:${PORT}`).split(",");
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || `http://127.0.0.1:${PORT},http://localhost:${PORT}`).split(",");
+const COOKIE_SECURE = process.env.COOKIE_SECURE !== "false";
+const RETENTION = 30 * 24 * 60 * 60 * 1000;
+const SESSION_DURATION = 30 * 24 * 60 * 60 * 1000;
+const files = {
+  [BASE_PATH + "styles.css"]: ["styles.css", "text/css; charset=utf-8"],
+  [BASE_PATH + "app.js"]: ["app.js", "text/javascript; charset=utf-8"],
+};
+const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8").replace("__BASE_PATH__", PUBLIC_PATH);
+
+function load() {
+  if (!fs.existsSync(DATA_FILE)) return { accounts: [], events: [], notifications: [], preferences: {}, sessions: [] };
+  const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+  if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.events)) {
+    throw new Error("Le fichier de données est invalide.");
+  }
+  if (parsed.notifications === undefined) parsed.notifications = [];
+  if (parsed.preferences === undefined) parsed.preferences = {};
+  if (parsed.sessions === undefined) parsed.sessions = [];
+  if (!Array.isArray(parsed.notifications) || !parsed.preferences || typeof parsed.preferences !== "object" ||
+      Array.isArray(parsed.preferences) || !Array.isArray(parsed.sessions)) {
+    throw new Error("Les paramètres de notification ou de session sont invalides.");
+  }
+  return parsed;
+}
+
+let data = load();
+function save(next) {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  const temporary = DATA_FILE + ".tmp";
+  fs.writeFileSync(temporary, JSON.stringify(next, null, 2), "utf8");
+  fs.renameSync(temporary, DATA_FILE);
+  data = next;
+}
+
+function initializeAttendance() {
+  const next = structuredClone(data);
+  let changed = false;
+  const now = new Date().toISOString();
+  for (const event of next.events) {
+    if (!Array.isArray(event.attendance)) {
+      event.attendance = Date.parse(event.end) > Date.parse(now)
+        ? event.participants.map((person) => ({ name: person, joined: now, left: null }))
+        : [];
+      changed = true;
+    }
+  }
+  if (changed) save(next);
+}
+
+initializeAttendance();
+
+function clean() {
+  const cutoff = Date.now() - RETENTION;
+  const events = data.events.filter((event) => Date.parse(event.end) > cutoff);
+  const notifications = data.notifications.filter((item) => Date.parse(item.createdAt) > cutoff);
+  const sessions = data.sessions.filter((item) => item.expiresAt > Date.now());
+  if (events.length !== data.events.length || notifications.length !== data.notifications.length ||
+      sessions.length !== data.sessions.length) {
+    save({ ...data, events, notifications, sessions });
+  }
+}
+
+function key(value) {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr");
+}
+
+function preferences(data, person) {
+  return data.preferences[key(person)] || { invitations: true, joins: true, browser: false };
+}
+
+function notify(data, person, type, message) {
+  if (!preferences(data, person)[type]) return;
+  data.notifications.push({
+    id: crypto.randomUUID(), person, type, message,
+    createdAt: new Date().toISOString(), read: false,
+  });
+}
+
+function name(value) {
+  if (typeof value !== "string") throw new Error("Nom invalide.");
+  const result = value.trim().replace(/\s+/g, " ");
+  if (result.length < 3 || result.length > 80 || !result.includes(" ")) {
+    throw new Error("Nom invalide (80 caractères maximum).");
+  }
+  return result;
+}
+
+function text(value, max, label, required = false) {
+  if (typeof value !== "string") throw new Error(`${label} invalide.`);
+  const result = value.trim();
+  if (result.length > max || (required && !result)) throw new Error(`${label} invalide.`);
+  return result;
+}
+
+function minutes(value) {
+  if (!Number.isInteger(value) || value < 1 || value > 480) {
+    throw new Error("La durée doit être comprise entre 1 et 480 minutes.");
+  }
+  return value;
+}
+
+function status(event) {
+  const now = Date.now();
+  if (Date.parse(event.end) <= now) return "finished";
+  return Date.parse(event.start) > now ? "planned" : "active";
+}
+
+// --- Comptes et mots de passe ---------------------------------------------
+
+function hashPassword(password, salt = crypto.randomBytes(16)) {
+  const hash = crypto.scryptSync(password, salt, 64);
+  return { salt: salt.toString("hex"), hash: hash.toString("hex") };
+}
+
+function verifyPassword(password, account) {
+  const salt = Buffer.from(account.salt, "hex");
+  const candidate = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(account.hash, "hex");
+  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
+
+function findAccount(storeData, personName) {
+  return storeData.accounts.find((account) => key(account.name) === key(personName));
+}
+
+// Limiteur de tentatives de connexion, en mémoire (pas de persistance nécessaire).
+const loginAttempts = new Map();
+function loginDelay(identifier) {
+  const record = loginAttempts.get(identifier);
+  if (!record) return 0;
+  const elapsed = Date.now() - record.last;
+  const wait = Math.min(15 * 60 * 1000, 2 ** Math.min(record.count, 10) * 200);
+  return Math.max(0, wait - elapsed);
+}
+function recordLoginFailure(identifier) {
+  const record = loginAttempts.get(identifier) || { count: 0, last: 0 };
+  record.count += 1;
+  record.last = Date.now();
+  loginAttempts.set(identifier, record);
+}
+function clearLoginFailures(identifier) {
+  loginAttempts.delete(identifier);
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || "";
+  const cookies = {};
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index === -1) continue;
+    cookies[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return cookies;
+}
+
+function sessionCookieHeader(token, maxAgeSeconds) {
+  const attributes = [
+    `session=${token}`,
+    "HttpOnly",
+    "SameSite=Strict",
+    `Path=${PUBLIC_PATH}`,
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (COOKIE_SECURE) attributes.push("Secure");
+  return attributes.join("; ");
+}
+
+function currentSession(req) {
+  const token = parseCookies(req).session;
+  if (!token) return null;
+  const session = data.sessions.find((item) => item.token === token);
+  if (!session || session.expiresAt <= Date.now()) return null;
+  return session;
+}
+
+function requireActor(req) {
+  const session = currentSession(req);
+  if (!session) throw httpError(401, "Connexion requise.");
+  const account = findAccount(data, session.name);
+  if (!account) throw httpError(401, "Ce compte n'existe plus.");
+  return account.name;
+}
+
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function response(res, statusCode, value, headers = {}) {
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...headers,
+  });
+  res.end(JSON.stringify(value));
+}
+
+function createSession(next, accountName, res) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const csrf = crypto.randomBytes(32).toString("hex");
+  const expiresAt = Date.now() + SESSION_DURATION;
+  next.sessions.push({ token, csrf, name: accountName, expiresAt });
+  res.setHeader("Set-Cookie", sessionCookieHeader(token, Math.floor(SESSION_DURATION / 1000)));
+  return { name: accountName, csrf };
+}
+
+function handleLogin(body, res) {
+  const requested = name(body.name);
+  const identifier = key(requested);
+  const wait = loginDelay(identifier);
+  if (wait > 0) throw httpError(429, `Trop de tentatives. Réessayez dans ${Math.ceil(wait / 1000)} s.`);
+  const account = findAccount(data, requested);
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!account || !account.hash || !password || !verifyPassword(password, account)) {
+    recordLoginFailure(identifier);
+    throw httpError(401, "Nom ou mot de passe incorrect.");
+  }
+  clearLoginFailures(identifier);
+  const next = structuredClone(data);
+  const result = createSession(next, account.name, res);
+  save(next);
+  return result;
+}
+
+function handleRegister(body, res) {
+  const requested = name(body.name);
+  const identifier = "register:" + key(requested);
+  const wait = loginDelay(identifier);
+  if (wait > 0) throw httpError(429, `Trop de tentatives. Réessayez dans ${Math.ceil(wait / 1000)} s.`);
+  const account = findAccount(data, requested);
+  if (!account) {
+    recordLoginFailure(identifier);
+    throw httpError(403, "Ce nom n'a pas été invité par l'organisateur.");
+  }
+  if (account.hash) {
+    recordLoginFailure(identifier);
+    throw httpError(409, "Ce compte a déjà un mot de passe : utilise « Se connecter ».");
+  }
+  const password = typeof body.password === "string" ? body.password : "";
+  if (password.length < 8 || password.length > 200) {
+    throw httpError(400, "Le mot de passe doit contenir au moins 8 caractères.");
+  }
+  clearLoginFailures(identifier);
+  const next = structuredClone(data);
+  const nextAccount = findAccount(next, requested);
+  const { salt, hash } = hashPassword(password);
+  nextAccount.salt = salt;
+  nextAccount.hash = hash;
+  const result = createSession(next, nextAccount.name, res);
+  save(next);
+  return result;
+}
+
+function handleLogout(req, res) {
+  const token = parseCookies(req).session;
+  if (token) {
+    const next = structuredClone(data);
+    next.sessions = next.sessions.filter((item) => item.token !== token);
+    save(next);
+  }
+  res.setHeader("Set-Cookie", sessionCookieHeader("", 0));
+  return { ok: true };
+}
+
+function handleChangePassword(req, body) {
+  const actorName = requireActor(req);
+  const account = findAccount(data, actorName);
+  const current = typeof body.currentPassword === "string" ? body.currentPassword : "";
+  const next = typeof body.newPassword === "string" ? body.newPassword : "";
+  if (!verifyPassword(current, account)) throw httpError(401, "Mot de passe actuel incorrect.");
+  if (next.length < 8 || next.length > 200) throw httpError(400, "Le nouveau mot de passe doit contenir au moins 8 caractères.");
+  const nextData = structuredClone(data);
+  const nextAccount = findAccount(nextData, actorName);
+  const { salt, hash } = hashPassword(next);
+  nextAccount.salt = salt;
+  nextAccount.hash = hash;
+  save(nextData);
+  return { ok: true };
+}
+
+function handlePost(route, body, actor) {
+  const next = structuredClone(data);
+
+  if (route === "/api/preferences") {
+    const settings = body.preferences;
+    if (!settings || ["invitations", "joins", "browser"].some((item) => typeof settings[item] !== "boolean")) {
+      throw new Error("Préférences de notification invalides.");
+    }
+    next.preferences[key(actor)] = {
+      invitations: settings.invitations, joins: settings.joins, browser: settings.browser,
+    };
+    save(next);
+    return { ok: true };
+  }
+  if (route === "/api/read-notifications") {
+    for (const item of next.notifications) {
+      if (key(item.person) === key(actor)) item.read = true;
+    }
+    save(next);
+    return { ok: true };
+  }
+  if (route === "/api/events") {
+    const title = text(body.title, 100, "Titre");
+    const location = text(body.location, 120, "Lieu", true);
+    if (body.type !== undefined && !["cafe", "terrasse", "petanque", "papotage"].includes(body.type)) {
+      throw new Error("Choisissez un type de bouffonade.");
+    }
+    const duration = minutes(body.duration);
+    const start = body.start === "now" ? Date.now() : Date.parse(body.start);
+    if (!Number.isFinite(start) || start < Date.now() - 60000) throw new Error("Choisissez un début actuel ou à venir.");
+    if (!Array.isArray(body.invitees) || body.invitees.length > 30) throw new Error("Liste d'invités invalide.");
+    const invitees = [];
+    for (const raw of body.invitees) {
+      const invitee = name(raw);
+      if (!findAccount(next, invitee)) throw new Error(`« ${invitee} » n'a pas de compte Bouffonade.`);
+      if (key(invitee) !== key(actor) && !invitees.some((item) => key(item.name) === key(invitee))) {
+        invitees.push({ name: invitee, status: "pending" });
+      }
+    }
+    const event = {
+      id: crypto.randomUUID(), title, location, organizer: actor,
+      start: new Date(start).toISOString(),
+      end: new Date(start + duration * 60000).toISOString(),
+      participants: [actor], invitees, type: body.type, participantStatuses: [],
+      attendance: [{ name: actor, joined: new Date().toISOString(), left: null }],
+    };
+    next.events.push(event);
+    for (const invitee of invitees) {
+      notify(next, invitee.name, "invitations", `${actor} t’invite à une bouffonade : ${location}.`);
+    }
+    save(next);
+    return { ok: true };
+  }
+
+  const event = next.events.find((item) => item.id === body.id);
+  if (!event) throw new Error("Cette bouffonade est introuvable.");
+  if (status(event) === "finished") throw new Error("Cette bouffonade est terminée.");
+  const isOrganizer = key(actor) === key(event.organizer);
+  const isParticipant = event.participants.some((item) => key(item) === key(actor));
+  const invitation = event.invitees.find((item) => key(item.name) === key(actor));
+  if (route === "/api/join") {
+    if (!isParticipant) {
+      for (const person of event.participants) {
+        notify(next, person, "joins", `${actor} rejoint la bouffonade à ${event.location}.`);
+      }
+      event.participants.push(actor);
+      event.attendance.push({ name: actor, joined: new Date().toISOString(), left: null });
+    }
+    if (invitation) invitation.status = "accepted";
+  } else if (route === "/api/leave") {
+    if (isOrganizer) throw new Error("L'organisateur doit terminer la bouffonade.");
+    event.participants = event.participants.filter((item) => key(item) !== key(actor));
+    if (event.participantStatuses) {
+      event.participantStatuses = event.participantStatuses.filter((item) => key(item.name) !== key(actor));
+    }
+    const activeAttendance = event.attendance.find((item) => key(item.name) === key(actor) && item.left === null);
+    if (activeAttendance) activeAttendance.left = new Date().toISOString();
+    if (invitation) invitation.status = "declined";
+  } else if (route === "/api/decline") {
+    if (!invitation || invitation.status !== "pending") throw new Error("Invitation introuvable.");
+    invitation.status = "declined";
+  } else if (route === "/api/participant-status") {
+    if (!isParticipant) throw new Error("Il faut participer pour choisir un statut.");
+    if (!["", "depart", "five-minutes", "on-site"].includes(body.participantStatus)) {
+      throw new Error("Statut invalide.");
+    }
+    event.participantStatuses = (event.participantStatuses || []).filter((item) => key(item.name) !== key(actor));
+    if (body.participantStatus) {
+      event.participantStatuses.push({ name: actor, status: body.participantStatus });
+    }
+  } else if (route === "/api/end") {
+    if (!isOrganizer) throw new Error("Seul l'organisateur peut terminer la bouffonade.");
+    event.end = new Date().toISOString();
+  } else if (route === "/api/extend") {
+    if (!isOrganizer) throw new Error("Seul l'organisateur peut prolonger la bouffonade.");
+    event.end = new Date(Date.parse(event.end) + minutes(body.minutes) * 60000).toISOString();
+  } else if (route === "/api/invite") {
+    if (!isOrganizer) throw new Error("Seul l'organisateur peut inviter des collègues.");
+    const invitee = name(body.invitee);
+    if (!findAccount(next, invitee)) throw new Error(`« ${invitee} » n'a pas de compte Bouffonade.`);
+    if (key(invitee) === key(actor) || event.participants.some((item) => key(item) === key(invitee))) {
+      throw new Error("Cette personne participe déjà.");
+    }
+    const previous = event.invitees.find((item) => key(item.name) === key(invitee));
+    if (previous?.status === "pending") throw new Error("Cette personne est déjà invitée.");
+    if (previous) previous.status = "pending";
+    else event.invitees.push({ name: invitee, status: "pending" });
+    notify(next, invitee, "invitations", `${actor} t’invite à une bouffonade : ${event.location}.`);
+  } else {
+    throw new Error("Action inconnue.");
+  }
+  save(next);
+  return { ok: true };
+}
+
+const PUBLIC_POST_ROUTES = new Set(["/api/login", "/api/register"]);
+
+const server = http.createServer((req, res) => {
+  const host = req.headers.host;
+  const origin = req.headers.origin;
+  if (!ALLOWED_HOSTS.includes(host) || (origin && !ALLOWED_ORIGINS.includes(origin))) {
+    response(res, 403, { error: "Hôte non autorisé." });
+    return;
+  }
+  const url = new URL(req.url, `http://${host}`);
+  if (BASE_PATH !== "/" && url.pathname === BASE_PATH.slice(0, -1)) {
+    res.writeHead(302, { Location: BASE_PATH + url.search });
+    res.end();
+    return;
+  }
+  try {
+    data = load();
+    clean();
+    if (req.method === "GET" && url.pathname === BASE_PATH) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+      res.end(indexHtml);
+    } else if (req.method === "GET" && files[url.pathname]) {
+      const [filename, mime] = files[url.pathname];
+      res.writeHead(200, { "Content-Type": mime, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+      res.end(fs.readFileSync(path.join(__dirname, filename)));
+    } else if (req.method === "GET" && url.pathname === BASE_PATH + "api/state") {
+      const actor = requireActor(req);
+      const session = currentSession(req);
+      response(res, 200, {
+        name: actor,
+        csrf: session.csrf,
+        people: data.accounts.map((account) => account.name),
+        events: data.events.map((event) => ({ ...event, status: status(event) })),
+        ranking: ranking(data.events),
+        statistics: statistics(data.events),
+        notifications: data.notifications.filter((item) => key(item.person) === key(actor)).reverse(),
+        preferences: preferences(data, actor),
+      });
+    } else if (req.method === "POST" && url.pathname.startsWith(BASE_PATH + "api/")) {
+      if (!req.headers["content-type"]?.startsWith("application/json")) {
+        response(res, 415, { error: "Format de requête invalide." });
+        return;
+      }
+      let raw = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        raw += chunk;
+        if (raw.length > 65536) req.destroy();
+      });
+      const route = "/api/" + url.pathname.slice((BASE_PATH + "api/").length);
+      req.on("end", () => {
+        try {
+          const body = JSON.parse(raw);
+          let result;
+          if (route === "/api/login") {
+            result = handleLogin(body, res);
+          } else if (route === "/api/register") {
+            result = handleRegister(body, res);
+          } else if (route === "/api/logout") {
+            const session = currentSession(req);
+            if (session && req.headers["x-csrf-token"] !== session.csrf) throw httpError(403, "Requête non valide, rechargez la page.");
+            result = handleLogout(req, res);
+          } else if (route === "/api/change-password") {
+            const session = currentSession(req);
+            if (!session) throw httpError(401, "Connexion requise.");
+            if (req.headers["x-csrf-token"] !== session.csrf) throw httpError(403, "Requête non valide, rechargez la page.");
+            result = handleChangePassword(req, body);
+          } else {
+            const session = currentSession(req);
+            if (!session) throw httpError(401, "Connexion requise.");
+            if (req.headers["x-csrf-token"] !== session.csrf) throw httpError(403, "Requête non valide, rechargez la page.");
+            const account = findAccount(data, session.name);
+            if (!account) throw httpError(401, "Ce compte n'existe plus.");
+            result = handlePost(route, body, account.name);
+          }
+          response(res, 200, result);
+        } catch (error) {
+          if (!PUBLIC_POST_ROUTES.has(route)) console.error(error);
+          response(res, error.statusCode || 400, { error: error.message || "Impossible d'effectuer cette action." });
+        }
+      });
+    } else {
+      response(res, 404, { error: "Page introuvable." });
+    }
+  } catch (error) {
+    if (error.statusCode) {
+      response(res, error.statusCode, { error: error.message });
+    } else {
+      console.error(error);
+      response(res, 500, { error: "Erreur du serveur. Consultez la console." });
+    }
+  }
+});
+
+const HOST = process.env.HOST || "127.0.0.1";
+server.listen(PORT, HOST, () => {
+  console.log(`DOCA Bouffonade : interne http://${HOST}:${PORT}${BASE_PATH}, public attendu sur ${PUBLIC_PATH} (hôtes autorisés : ${ALLOWED_HOSTS.join(", ")})`);
+  if (HOST !== "127.0.0.1") {
+    console.log("Écoute non restreinte à la boucle locale : l'isolation réseau doit être assurée en amont (mapping de port Docker, pare-feu).");
+  }
+});

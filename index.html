@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="__BASE_PATH__">
+  <title>DOCA Bouffonade</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div id="login" class="login">
+    <form id="login-form" class="login-card">
+      <div class="logo">✦</div>
+      <h1>DOCA Bouffonade</h1>
+      <p>La pause qui rassemble. Connecte-toi avec ton compte.</p>
+      <label for="full-name">Prénom et nom</label>
+      <input id="full-name" required minlength="3" maxlength="80" autocomplete="username" placeholder="Camille Martin">
+      <label for="password">Mot de passe</label>
+      <input id="password" type="password" required minlength="8" maxlength="200" autocomplete="current-password">
+      <button class="primary" type="submit">Se connecter</button>
+      <button id="register-button" class="secondary wide" type="button">Première connexion : créer mon mot de passe</button>
+      <p class="hint">Ton nom doit avoir été ajouté par l’organisateur avant ta première connexion.</p>
+    </form>
+  </div>
+  <div id="application" class="layout" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="logo">✦</span><span>DOCA<br>Bouffonade<small>La pause qui rassemble</small></span></div>
+      <nav class="navigation" aria-label="Navigation">
+        <button data-page="home" class="nav-button active">⌂ &nbsp; Accueil</button>
+        <button data-page="invitations" class="nav-button">✉ &nbsp; Invitations <span class="badge" id="invite-count"></span></button>
+        <button data-page="notifications" class="nav-button">♧ &nbsp; Notifications <span class="badge" id="notification-count"></span></button>
+        <button data-page="history" class="nav-button">◷ &nbsp; Historique</button>
+        <button data-page="ranking" class="nav-button">★ &nbsp; Top 10</button>
+      </nav>
+      <div class="sidebar-bottom"><span id="profile-name"></span><button id="change-profile" class="link-button" type="button">Se déconnecter</button></div>
+    </aside>
+    <main>
+      <div class="topbar"><span>Votre espace convivial</span><span id="profile-top"></span></div>
+      <div class="heading"><div><h1 id="page-title">Les bouffonades 👋</h1><p id="page-description">Une pause, une rencontre, et c’est parti pour la bouffonade.</p></div><button id="open-create" class="primary" type="button">+ Envie de bouffonner ?</button></div>
+      <div id="filters" class="filters">
+        <label>Bâtiment<select id="filter-building"><option value="">Tous</option><option>Iéna</option><option>Wagram</option><option>Autre</option></select></label>
+        <label>Lieu<input id="filter-location" placeholder="Rechercher un lieu"></label>
+        <label>Quand ?<select id="filter-status"><option value="">En cours et à venir</option><option value="active">En cours</option><option value="planned">À venir</option></select></label>
+        <label>Collègue<input id="filter-person" placeholder="Rechercher un nom"></label>
+      </div>
+      <div id="weekly-summary"></div>
+      <div id="content"></div>
+    </main>
+    <nav class="mobile-nav" aria-label="Navigation mobile">
+      <button data-page="home" class="active">Accueil</button><button data-page="invitations">Invitations <span id="mobile-invite-count"></span></button><button data-page="history">Historique</button>
+      <button data-page="ranking">Top 10</button>
+      <button data-page="notifications">Alertes <span id="mobile-notification-count"></span></button>
+      <button id="mobile-profile" type="button">Profil</button>
+    </nav>
+  </div>
+  <dialog id="create-dialog">
+    <form id="create-form">
+      <div class="dialog-heading"><div><h2>Préparer une bouffonade ✨</h2><p>Une pause improvisée ou prévue à l’avance.</p></div><button type="button" class="close" data-close="create-dialog" aria-label="Fermer">×</button></div>
+      <label for="title">Petit nom <span class="hint">· facultatif</span></label>
+      <input id="title" maxlength="100" placeholder="Pause café">
+      <label for="type">Type de bouffonade</label>
+      <select id="type"><option value="cafe">☕ Café</option><option value="terrasse">🌿 Terrasse</option><option value="petanque">🎯 Pétanque</option><option value="papotage">💬 Papotage</option></select>
+      <label for="location">Lieu</label>
+      <div class="location-picker">
+        <div class="location-input">
+          <input id="location" required maxlength="120" placeholder="Choisir ou saisir un lieu"
+            role="combobox" aria-autocomplete="list" aria-controls="location-options" aria-expanded="false">
+          <button type="button" id="location-toggle" aria-label="Afficher les lieux proposés" aria-controls="location-options" aria-expanded="false"><span class="location-chevron" aria-hidden="true"></span></button>
+        </div>
+        <div id="location-options" class="location-options" role="listbox" aria-label="Lieux proposés" hidden>
+          <button type="button" role="option" tabindex="-1" id="location-option-0" data-location="Iéna — tisanerie"><span class="location-marker" aria-hidden="true">☕</span><span><strong>Tisanerie</strong><small>Iéna</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-1" data-location="Iéna — extérieur"><span class="location-marker" aria-hidden="true">🌿</span><span><strong>Extérieur</strong><small>Iéna</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-2" data-location="Wagram — tisanerie, étage 0"><span class="location-marker" aria-hidden="true">☕</span><span><strong>Tisanerie</strong><small>Wagram · étage 0</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-3" data-location="Wagram — accueil"><span class="location-marker" aria-hidden="true">👋</span><span><strong>Accueil</strong><small>Wagram</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-4" data-location="Wagram — salle déjeuner, R-1"><span class="location-marker" aria-hidden="true">🍽️</span><span><strong>Salle déjeuner</strong><small>Wagram · R-1</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-5" data-location="Wagram — terrasse extérieure, R-1"><span class="location-marker" aria-hidden="true">🌤️</span><span><strong>Terrasse extérieure</strong><small>Wagram · R-1</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-6" data-location="Wagram — extérieur"><span class="location-marker" aria-hidden="true">🌿</span><span><strong>Extérieur</strong><small>Wagram</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-7" data-location="Terrasse couverte"><span class="location-marker" aria-hidden="true">⛱️</span><span><strong>Terrasse couverte</strong><small>Extérieur</small></span></button>
+          <button type="button" role="option" tabindex="-1" id="location-option-8" data-location="Terrain de pétanque"><span class="location-marker" aria-hidden="true">🎯</span><span><strong>Terrain de pétanque</strong><small>Extérieur</small></span></button>
+          <div class="location-empty" hidden>Aucun lieu proposé : tu peux saisir un autre lieu.</div>
+        </div>
+      </div>
+      <label for="start-mode">Début</label>
+      <select id="start-mode"><option value="now">Maintenant</option><option value="later">Plus tard</option></select>
+      <div id="start-wrapper" hidden><label for="start">Date et heure</label><input id="start" type="datetime-local"></div>
+      <label for="duration">Durée estimée en minutes</label>
+      <input id="duration" type="number" min="1" max="480" value="20" required>
+      <label for="invitees">Inviter des collègues <span class="hint">· facultatif</span></label>
+      <input id="invitees" list="people" placeholder="Prénom Nom, Prénom Nom">
+      <datalist id="people"></datalist>
+      <p class="hint">Sépare les noms par une virgule. Visible par tous ; fin automatique et prolongation possibles.</p>
+      <button class="primary wide" type="submit">C’est parti !</button>
+    </form>
+  </dialog>
+  <div id="message" role="status" aria-live="polite"></div>
+</body>
+</html>
