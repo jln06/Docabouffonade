@@ -246,11 +246,7 @@ function handleRegister(body, res) {
   const wait = loginDelay(identifier);
   if (wait > 0) throw httpError(429, `Trop de tentatives. Réessayez dans ${Math.ceil(wait / 1000)} s.`);
   const account = findAccount(data, requested);
-  if (!account) {
-    recordLoginFailure(identifier);
-    throw httpError(403, "Ce nom n'a pas été invité par l'organisateur.");
-  }
-  if (account.hash) {
+  if (account?.hash) {
     recordLoginFailure(identifier);
     throw httpError(409, "Ce compte a déjà un mot de passe : utilise « Se connecter ».");
   }
@@ -260,10 +256,15 @@ function handleRegister(body, res) {
   }
   clearLoginFailures(identifier);
   const next = structuredClone(data);
-  const nextAccount = findAccount(next, requested);
   const { salt, hash } = hashPassword(password);
-  nextAccount.salt = salt;
-  nextAccount.hash = hash;
+  let nextAccount = findAccount(next, requested);
+  if (nextAccount) {
+    nextAccount.salt = salt;
+    nextAccount.hash = hash;
+  } else {
+    nextAccount = { name: requested, salt, hash, createdAt: new Date().toISOString() };
+    next.accounts.push(nextAccount);
+  }
   const result = createSession(next, nextAccount.name, res);
   save(next);
   return result;

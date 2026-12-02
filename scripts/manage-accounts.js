@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Gestion des comptes Bouffonade, hors serveur web (à exécuter sur l'hôte, pas exposé en HTTP).
+// L'inscription est désormais ouverte dans l'appli (n'importe qui avec le lien peut créer son
+// compte avec son prénom/nom). Ce script reste utile pour la gestion manuelle :
 // Usage :
 //   node scripts/manage-accounts.js invite "Prénom Nom"
-//     → réserve le nom ; la personne crée elle-même son mot de passe dans l'appli (première connexion).
+//     → réserve un nom à l'avance (évite qu'un tiers le prenne avant la personne concernée).
 //   node scripts/manage-accounts.js add "Prénom Nom" "mot de passe"
 //     → crée directement le compte avec un mot de passe choisi par toi.
 //   node scripts/manage-accounts.js reset-password "Prénom Nom" "nouveau mot de passe"
