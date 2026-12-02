@@ -34,6 +34,7 @@ h2 { font-size: 18px; }
 h3 { font-size: 16px; }
 .count, .hint { color: #5d6a80; font-size: 12px; }
 .cards { display: grid; gap: 12px; }
+.notice-banner { margin-bottom: 22px; }
 .card, .empty { background: white; border: 1px solid #d8dee9; border-radius: 14px; padding: 19px; }
 .card-top { align-items: start; }
 .card-title { display: flex; gap: 12px; align-items: center; }

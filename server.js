@@ -81,7 +81,7 @@ function key(value) {
 }
 
 function preferences(data, person) {
-  return data.preferences[key(person)] || { invitations: true, joins: true, browser: false };
+  return data.preferences[key(person)] || { invitations: true, joins: true, pings: true, browser: false };
 }
 
 function notify(data, person, type, message) {
@@ -158,6 +158,17 @@ function clearLoginFailures(identifier) {
   loginAttempts.delete(identifier);
 }
 
+// Anti-spam : une seule notification « signe » par couple expéditeur/destinataire toutes les 60 s.
+const PING_COOLDOWN = 60 * 1000;
+const lastPings = new Map();
+function pingCooldown(cooldownKey) {
+  const last = lastPings.get(cooldownKey);
+  return last ? Math.max(0, PING_COOLDOWN - (Date.now() - last)) : 0;
+}
+function recordPing(cooldownKey) {
+  lastPings.set(cooldownKey, Date.now());
+}
+
 function parseCookies(req) {
   const header = req.headers.cookie || "";
   const cookies = {};
@@ -194,7 +205,19 @@ function requireActor(req) {
   if (!session) throw httpError(401, "Connexion requise.");
   const account = findAccount(data, session.name);
   if (!account) throw httpError(401, "Ce compte n'existe plus.");
+  touchPresence(account.name);
   return account.name;
+}
+
+// Présence en ligne : en mémoire seulement (pas persistée, pas d'intérêt après un redémarrage).
+const ONLINE_WINDOW = 45 * 1000;
+const presence = new Map();
+function touchPresence(personName) {
+  presence.set(key(personName), Date.now());
+}
+function isOnline(personName) {
+  const last = presence.get(key(personName));
+  return Boolean(last && Date.now() - last < ONLINE_WINDOW);
 }
 
 function httpError(statusCode, message) {
@@ -302,12 +325,24 @@ function handlePost(route, body, actor) {
 
   if (route === "/api/preferences") {
     const settings = body.preferences;
-    if (!settings || ["invitations", "joins", "browser"].some((item) => typeof settings[item] !== "boolean")) {
+    if (!settings || ["invitations", "joins", "pings", "browser"].some((item) => typeof settings[item] !== "boolean")) {
       throw new Error("Préférences de notification invalides.");
     }
     next.preferences[key(actor)] = {
-      invitations: settings.invitations, joins: settings.joins, browser: settings.browser,
+      invitations: settings.invitations, joins: settings.joins, pings: settings.pings, browser: settings.browser,
     };
+    save(next);
+    return { ok: true };
+  }
+  if (route === "/api/ping") {
+    const target = name(body.to);
+    if (key(target) === key(actor)) throw new Error("Tu ne peux pas te faire signe à toi-même.");
+    if (!findAccount(next, target)) throw new Error(`« ${target} » n'a pas de compte Bouffonade.`);
+    const cooldownKey = `${key(actor)}>${key(target)}`;
+    const wait = pingCooldown(cooldownKey);
+    if (wait > 0) throw new Error(`Attends encore ${Math.ceil(wait / 1000)} s avant de refaire signe à cette personne.`);
+    recordPing(cooldownKey);
+    notify(next, target, "pings", `${actor} te fait signe ! 👋`);
     save(next);
     return { ok: true };
   }
@@ -449,6 +484,7 @@ const server = http.createServer((req, res) => {
         statistics: statistics(data.events),
         notifications: data.notifications.filter((item) => key(item.person) === key(actor)).reverse(),
         preferences: preferences(data, actor),
+        onlineUsers: data.accounts.map((account) => account.name).filter((personName) => isOnline(personName)),
       });
     } else if (req.method === "POST" && url.pathname.startsWith(BASE_PATH + "api/")) {
       if (!req.headers["content-type"]?.startsWith("application/json")) {
@@ -485,6 +521,7 @@ const server = http.createServer((req, res) => {
             if (req.headers["x-csrf-token"] !== session.csrf) throw httpError(403, "Requête non valide, rechargez la page.");
             const account = findAccount(data, session.name);
             if (!account) throw httpError(401, "Ce compte n'existe plus.");
+            touchPresence(account.name);
             result = handlePost(route, body, account.name);
           }
           response(res, 200, result);

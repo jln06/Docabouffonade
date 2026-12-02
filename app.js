@@ -145,6 +145,9 @@ function render() {
   const unread = state.notifications.filter((item) => !item.read).length;
   $("#notification-count").textContent = unread ? `(${unread})` : "";
   $("#mobile-notification-count").textContent = unread ? `(${unread})` : "";
+  const onlineOthers = state.onlineUsers.filter((person) => !same(person, profile));
+  $("#online-count").textContent = onlineOthers.length ? `(${onlineOthers.length})` : "";
+  $("#mobile-online-count").textContent = onlineOthers.length ? `(${onlineOthers.length})` : "";
   document.querySelectorAll("[data-page]").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
   $("#filters").hidden = page !== "home";
   $("#weekly-summary").hidden = page !== "home";
@@ -166,6 +169,24 @@ function render() {
           <span class="rank-number">${index + 1}</span><strong>${escapeHtml(person.name)}</strong>
           <span class="rank-duration">${escapeHtml(formatDuration(person.milliseconds))}</span></li>`).join("")}</ol>`
       : '<div class="empty">Le classement apparaîtra dès que des bouffonades auront commencé.</div>';
+  } else if (page === "colleagues") {
+    $("#page-title").textContent = "Collègues 👥";
+    $("#page-description").textContent = "Fais-leur signe ou ajoute-les directement à une bouffonade en cours.";
+    const others = state.people.filter((person) => !same(person, profile));
+    const online = others.filter((person) => state.onlineUsers.some((item) => same(item, person)));
+    const offline = others.filter((person) => !state.onlineUsers.some((item) => same(item, person)));
+    const colleagueCard = (personName, isOnline) => `<article class="card">
+      <div class="card-top"><div class="card-title"><span class="place-icon" aria-hidden="true">${isOnline ? "🟢" : "⚪"}</span>
+        <div><h3>${escapeHtml(personName)}</h3><p class="place">${isOnline ? "En ligne" : "Hors ligne"}</p></div></div></div>
+      <div class="card-bottom"><span></span><div class="actions">
+        <button type="button" class="secondary" data-action="ping" data-target="${escapeHtml(personName)}">👋 Faire signe</button>
+        <button type="button" class="secondary" data-action="add-to-bouffonade" data-target="${escapeHtml(personName)}">+ Ajouter à une bouffonade</button>
+      </div></div></article>`;
+    $("#content").innerHTML = `
+      <div class="section-heading"><h2>En ligne</h2><span class="count">${online.length}</span></div>
+      ${online.length ? `<div class="cards">${online.map((person) => colleagueCard(person, true)).join("")}</div>` : '<div class="empty">Personne d’autre n’est en ligne pour le moment.</div>'}
+      <div class="section-heading"><h2>Hors ligne</h2><span class="count">${offline.length}</span></div>
+      ${offline.length ? `<div class="cards">${offline.map((person) => colleagueCard(person, false)).join("")}</div>` : '<div class="empty">Tout le monde est en ligne !</div>'}`;
   } else if (page === "notifications") {
     $("#page-title").textContent = "Mes notifications ♧";
     $("#page-description").textContent = "Choisis ce qui mérite de te déranger pendant une pause.";
@@ -176,6 +197,7 @@ function render() {
     $("#content").innerHTML = `<section class="card settings"><h2>Mes préférences</h2>
       ${check("invitations", "Invitations reçues", settings.invitations)}
       ${check("joins", "Collègues qui rejoignent une bouffonade à laquelle je participe", settings.joins)}
+      ${check("pings", "Collègues qui me font signe", settings.pings)}
       ${check("browser", "Afficher aussi dans le navigateur", settings.browser)}
       <p class="hint">Les alertes du navigateur nécessitent son autorisation et une page de l’application ouverte.</p>
       </section>
@@ -223,7 +245,15 @@ function render() {
     }).sort((a, b) => a.start.localeCompare(b.start));
     const active = filtered.filter((event) => event.status === "active");
     const planned = filtered.filter((event) => event.status === "planned");
-    $("#content").innerHTML = section("En cours", active, "Personne ne bouffonne ici pour le moment.") +
+    const unreadList = state.notifications.filter((item) => !item.read);
+    const banner = unreadList.length ? `<div class="cards notice-banner">${unreadList.slice(0, 5).map((item) => `
+      <article class="card alert-item unread"><span>${escapeHtml(item.message)}</span>
+        <div class="actions">
+          ${item.type === "invitations" ? '<button type="button" class="secondary" data-action="goto-invitations">Voir mes invitations</button>' : ""}
+          <button type="button" class="secondary" data-read-notifications>Marquer comme lu</button>
+        </div></article>`).join("")}</div>` : "";
+    $("#content").innerHTML = banner +
+      section("En cours", active, "Personne ne bouffonne ici pour le moment.") +
       section("À venir", planned, "Aucune bouffonade prévue avec ces filtres.");
   }
 }
@@ -387,11 +417,41 @@ $("#create-form").addEventListener("submit", async (event) => {
   } catch (error) { showError(error.message); }
 });
 
+async function addToBouffonade(targetName) {
+  const mine = state.events.filter((event) => event.status !== "finished" && same(event.organizer, profile));
+  if (!mine.length) {
+    showError("Tu n’organises aucune bouffonade en cours. Crée-en une d’abord.");
+    return;
+  }
+  let chosen = mine[0];
+  if (mine.length > 1) {
+    const list = mine.map((event, index) => `${index + 1}. ${event.title || "Bouffonade"} — ${event.location}`).join("\n");
+    const answer = prompt(`Quelle bouffonade ?\n${list}`, "1");
+    if (answer === null) return;
+    chosen = mine[Number(answer) - 1];
+    if (!chosen) { showError("Choix invalide."); return; }
+  }
+  try {
+    await request("api/invite", { id: chosen.id, invitee: targetName });
+    await refresh();
+    showError(`${targetName} invité·e à « ${chosen.title || "Bouffonade"} ».`);
+  } catch (error) { showError(error.message); }
+}
+
 $("#content").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const action = button.dataset.action;
-  const payload = { id: button.dataset.id };
+  if (action === "goto-invitations") {
+    page = "invitations";
+    render();
+    return;
+  }
+  if (action === "add-to-bouffonade") {
+    await addToBouffonade(button.dataset.target);
+    return;
+  }
+  const payload = action === "ping" ? { to: button.dataset.target } : { id: button.dataset.id };
   if (action === "extend") {
     payload.minutes = Number(button.dataset.minutes);
   }
@@ -405,6 +465,7 @@ $("#content").addEventListener("click", async (event) => {
   try {
     await request(`api/${action}`, payload);
     await refresh();
+    if (action === "ping") showError(`Signe envoyé à ${button.dataset.target}.`);
   } catch (error) {
     button.disabled = false;
     showError(error.message);
