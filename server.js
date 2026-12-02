@@ -575,6 +575,10 @@ const server = http.createServer((req, res) => {
   }
 });
 
+// Filet basique contre une rafale de connexions : au-delà, Node refuse les nouvelles connexions
+// plutôt que de laisser le processus (et sa mémoire) grossir sans limite.
+server.maxConnections = Number(process.env.MAX_CONNECTIONS || 200);
+
 const HOST = process.env.HOST || "127.0.0.1";
 server.listen(PORT, HOST, () => {
   console.log(`DOCA Bouffonade : interne http://${HOST}:${PORT}${BASE_PATH}, public attendu sur ${PUBLIC_PATH} (hôtes autorisés : ${ALLOWED_HOSTS.join(", ")})`);
