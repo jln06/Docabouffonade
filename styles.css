@@ -91,6 +91,11 @@ dialog .hint { margin-top: 14px; line-height: 1.5; }
 .location-options small { margin-top: 2px; color: #5d6a80; font-size: 12px; }
 .location-marker { display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px; background: #f1f4f9; font-size: 16px; }
 .location-empty { padding: 12px; color: #5d6a80; font-size: 13px; line-height: 1.4; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.chip-row:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 999px; background: #e8efff; color: #2f6fea; font-size: 13px; font-weight: 600; }
+.chip button { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 13px; line-height: 1; }
+.chip button:hover { background: #d8e3ff; }
 .dialog-heading { align-items: start; }
 .dialog-heading p { font-size: 13px; }
 .close { border: 0; background: transparent; color: #5d6a80; font-size: 28px; line-height: 1; }

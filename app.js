@@ -136,8 +136,6 @@ function section(title, events, empty) {
 function render() {
   $("#profile-name").textContent = profile;
   $("#profile-top").textContent = profile;
-  $("#people").innerHTML = state.people.filter((person) => !same(person, profile))
-    .map((person) => `<option value="${escapeHtml(person)}"></option>`).join("");
   const pending = state.events.filter((event) => event.status !== "finished" &&
     event.invitees.some((item) => same(item.name, profile) && item.status === "pending"));
   $("#invite-count").textContent = pending.length ? `(${pending.length})` : "";
@@ -393,6 +391,88 @@ locationPicker.addEventListener("focusout", (event) => {
 });
 $("#create-dialog").addEventListener("close", () => showLocations(false));
 
+let selectedInvitees = [];
+const inviteeInput = $("#invitees");
+const inviteePicker = $("#invitee-picker");
+const inviteeOptions = $("#invitee-options");
+const inviteeChips = $("#invitee-chips");
+
+function renderInviteeChips() {
+  inviteeChips.innerHTML = selectedInvitees.map((personName) => `<span class="chip">${escapeHtml(personName)}
+    <button type="button" data-remove-invitee="${escapeHtml(personName)}" aria-label="Retirer ${escapeHtml(personName)}">×</button></span>`).join("");
+}
+
+function showInviteeOptions(open) {
+  inviteeOptions.hidden = !open;
+  inviteeInput.setAttribute("aria-expanded", String(open));
+}
+
+function unaccent(value) {
+  return value.normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+function filterInvitees() {
+  const search = unaccent(key(inviteeInput.value));
+  const candidates = state.people.filter((personName) =>
+    !same(personName, profile) &&
+    !selectedInvitees.some((chosen) => same(chosen, personName)) &&
+    unaccent(key(personName)).includes(search));
+  if (!candidates.length) {
+    inviteeOptions.innerHTML = '<div class="location-empty">Aucun collègue trouvé.</div>';
+    return;
+  }
+  inviteeOptions.innerHTML = candidates.map((personName) => `<button type="button" role="option" data-invitee="${escapeHtml(personName)}">
+    <span class="location-marker" aria-hidden="true">👤</span><strong>${escapeHtml(personName)}</strong></button>`).join("");
+}
+
+function chooseInvitee(personName) {
+  selectedInvitees.push(personName);
+  renderInviteeChips();
+  inviteeInput.value = "";
+  showInviteeOptions(false);
+  inviteeInput.focus();
+}
+
+inviteeInput.addEventListener("focus", () => {
+  filterInvitees();
+  showInviteeOptions(true);
+});
+inviteeInput.addEventListener("input", () => {
+  filterInvitees();
+  showInviteeOptions(true);
+});
+inviteeInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    showInviteeOptions(false);
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const first = inviteeOptions.querySelector("[data-invitee]");
+    if (first) chooseInvitee(first.dataset.invitee);
+  }
+});
+inviteeOptions.addEventListener("mousedown", (event) => event.preventDefault());
+inviteeOptions.addEventListener("click", (event) => {
+  const choice = event.target.closest("[data-invitee]");
+  if (choice) chooseInvitee(choice.dataset.invitee);
+});
+inviteeChips.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-remove-invitee]");
+  if (!button) return;
+  selectedInvitees = selectedInvitees.filter((personName) => personName !== button.dataset.removeInvitee);
+  renderInviteeChips();
+});
+document.addEventListener("click", (event) => {
+  if (!inviteePicker.contains(event.target)) showInviteeOptions(false);
+});
+inviteePicker.addEventListener("focusout", (event) => {
+  if (!inviteePicker.contains(event.relatedTarget)) showInviteeOptions(false);
+});
+$("#create-dialog").addEventListener("close", () => {
+  selectedInvitees = [];
+  renderInviteeChips();
+  showInviteeOptions(false);
+});
+
 $("#start-mode").addEventListener("change", () => {
   const later = $("#start-mode").value === "later";
   $("#start-wrapper").hidden = !later;
@@ -406,10 +486,12 @@ $("#create-form").addEventListener("submit", async (event) => {
     await request("api/events", {
       title: $("#title").value, type: $("#type").value, location: $("#location").value,
       duration: Number($("#duration").value), start,
-      invitees: $("#invitees").value.split(",").map((value) => value.trim()).filter(Boolean),
+      invitees: selectedInvitees,
     });
     $("#create-dialog").close();
     $("#create-form").reset();
+    selectedInvitees = [];
+    renderInviteeChips();
     $("#start-wrapper").hidden = true;
     $("#start").required = false;
     page = "home";

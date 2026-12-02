@@ -89,9 +89,15 @@
       <label for="duration">Durée estimée en minutes</label>
       <input id="duration" type="number" min="1" max="480" value="20" required>
       <label for="invitees">Inviter des collègues <span class="hint">· facultatif</span></label>
-      <input id="invitees" list="people" placeholder="Prénom Nom, Prénom Nom">
-      <datalist id="people"></datalist>
-      <p class="hint">Sépare les noms par une virgule. Visible par tous ; fin automatique et prolongation possibles.</p>
+      <div class="location-picker" id="invitee-picker">
+        <div id="invitee-chips" class="chip-row"></div>
+        <div class="location-input">
+          <input id="invitees" maxlength="80" placeholder="Rechercher un collègue par son nom"
+            role="combobox" aria-autocomplete="list" aria-controls="invitee-options" aria-expanded="false" autocomplete="off">
+        </div>
+        <div id="invitee-options" class="location-options" role="listbox" aria-label="Collègues proposés" hidden></div>
+      </div>
+      <p class="hint">Visible par tous ; fin automatique et prolongation possibles.</p>
       <button class="primary wide" type="submit">C’est parti !</button>
     </form>
   </dialog>
