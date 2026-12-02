@@ -226,11 +226,18 @@ function httpError(statusCode, message) {
   return error;
 }
 
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+  "Strict-Transport-Security": "max-age=15552000",
+};
+
 function response(res, statusCode, value, headers = {}) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
+    ...SECURITY_HEADERS,
     ...headers,
   });
   res.end(JSON.stringify(value));
@@ -245,6 +252,11 @@ function createSession(next, accountName, res) {
   return { name: accountName, csrf };
 }
 
+// Hash factice : utilisé quand le compte n'existe pas, pour que le calcul (et donc le temps de
+// réponse) soit le même que pour un vrai compte — sinon le temps de réponse révèle quels noms
+// ont un compte (une connexion échouée sur un nom inconnu reviendrait plus vite).
+const DUMMY_ACCOUNT = hashPassword(crypto.randomBytes(32).toString("hex"));
+
 function handleLogin(body, res) {
   const requested = name(body.name);
   const identifier = key(requested);
@@ -252,7 +264,8 @@ function handleLogin(body, res) {
   if (wait > 0) throw httpError(429, `Trop de tentatives. Réessayez dans ${Math.ceil(wait / 1000)} s.`);
   const account = findAccount(data, requested);
   const password = typeof body.password === "string" ? body.password : "";
-  if (!account || !account.hash || !password || !verifyPassword(password, account)) {
+  const passwordMatches = verifyPassword(password, account?.hash ? account : DUMMY_ACCOUNT);
+  if (!account || !account.hash || !password || !passwordMatches) {
     recordLoginFailure(identifier);
     throw httpError(401, "Nom ou mot de passe incorrect.");
   }
@@ -263,7 +276,22 @@ function handleLogin(body, res) {
   return result;
 }
 
+// Limites globales sur l'inscription : évite qu'un script crée des comptes en boucle
+// (chaque inscription réussie réécrit tout le fichier de données sur disque).
+const MAX_ACCOUNTS = 60;
+const REGISTER_WINDOW = 10 * 60 * 1000;
+const MAX_REGISTRATIONS_PER_WINDOW = 20;
+let registrationTimestamps = [];
+function checkGlobalRegisterLimit() {
+  const now = Date.now();
+  registrationTimestamps = registrationTimestamps.filter((timestamp) => now - timestamp < REGISTER_WINDOW);
+  if (registrationTimestamps.length >= MAX_REGISTRATIONS_PER_WINDOW) {
+    throw httpError(429, "Trop de créations de compte récemment sur ce serveur. Réessaie plus tard.");
+  }
+}
+
 function handleRegister(body, res) {
+  checkGlobalRegisterLimit();
   const requested = name(body.name);
   const identifier = "register:" + key(requested);
   const wait = loginDelay(identifier);
@@ -285,11 +313,15 @@ function handleRegister(body, res) {
     nextAccount.salt = salt;
     nextAccount.hash = hash;
   } else {
+    if (next.accounts.length >= MAX_ACCOUNTS) {
+      throw httpError(403, "Nombre maximum de comptes atteint. Demande à l'organisateur d'augmenter la limite.");
+    }
     nextAccount = { name: requested, salt, hash, createdAt: new Date().toISOString() };
     next.accounts.push(nextAccount);
   }
   const result = createSession(next, nextAccount.name, res);
   save(next);
+  registrationTimestamps.push(Date.now());
   return result;
 }
 
@@ -466,11 +498,11 @@ const server = http.createServer((req, res) => {
     data = load();
     clean();
     if (req.method === "GET" && url.pathname === BASE_PATH) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS });
       res.end(indexHtml);
     } else if (req.method === "GET" && files[url.pathname]) {
       const [filename, mime] = files[url.pathname];
-      res.writeHead(200, { "Content-Type": mime, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store", ...SECURITY_HEADERS });
       res.end(fs.readFileSync(path.join(__dirname, filename)));
     } else if (req.method === "GET" && url.pathname === BASE_PATH + "api/state") {
       const actor = requireActor(req);
