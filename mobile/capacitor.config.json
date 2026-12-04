@@ -1,6 +1,7 @@
 {
   "appId": "fr.doca.bouffonade",
   "appName": "Bouffonade",
+  "android": { "appendUserAgent": "BouffonadeAndroid/2.1.0" },
   "webDir": "www",
   "server": { "url": "https://server.taildf6ab1.ts.net:10000/bouffonade/", "errorPath": "index.html" },
   "plugins": { "PushNotifications": { "presentationOptions": ["alert", "sound"] } }

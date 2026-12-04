@@ -6,6 +6,7 @@ const { ranking } = require("./ranking");
 const { statistics } = require("./statistics");
 const { createPush, validSubscription } = require("./push");
 const { createFcm } = require("./fcm");
+const { createUpdates } = require("./updates");
 
 const PORT = Number(process.env.PORT || 4173);
 const DATA_FILE = process.env.BOUFFONADE_DATA || path.join(__dirname, "data", "bouffonades.json");
@@ -21,6 +22,7 @@ const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const SESSION_DURATION = 30 * 24 * 60 * 60 * 1000;
 const push = createPush(path.dirname(DATA_FILE), process.env.PUSH_SUBJECT || "https://github.com/jln06/Docabouffonade");
 const fcm = createFcm(process.env.FCM_KEY_FILE);
+const updates = createUpdates(path.join(path.dirname(DATA_FILE), "releases"));
 // Empreinte du certificat de l'APK : prouve à Android que l'appli et ce site vont ensemble.
 const ASSETLINKS_FILE = path.join(path.dirname(DATA_FILE), "assetlinks.json");
 const files = {
@@ -630,6 +632,12 @@ const server = http.createServer((req, res) => {
       const [filename, mime] = files[url.pathname];
       res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store", ...SECURITY_HEADERS });
       res.end(fs.readFileSync(path.join(__dirname, filename)));
+    } else if (req.method === "GET" && url.pathname === BASE_PATH + "api/version") {
+      response(res, 200, updates.latest());
+    } else if (req.method === "GET" && url.pathname.startsWith(BASE_PATH + "download/")) {
+      if (!updates.send(res, url.pathname.slice((BASE_PATH + "download/").length), SECURITY_HEADERS)) {
+        response(res, 404, { error: "Fichier indisponible." });
+      }
     } else if (req.method === "GET" && url.pathname === BASE_PATH + "api/state") {
       const actor = requireActor(req);
       const session = currentSession(req);

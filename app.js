@@ -669,5 +669,42 @@ $("#content").addEventListener("click", async (event) => {
   } catch (error) { showError(error.message); }
 });
 
+// Version de l'enveloppe installée, lue dans le user-agent. Dans un navigateur : aucune.
+function installedApp() {
+  const agent = navigator.userAgent;
+  if (window.Capacitor?.isNativePlatform?.()) {
+    // L'APK 2.0.0 n'annonce pas sa version.
+    return { platform: "android", version: agent.match(/BouffonadeAndroid\/([\d.]+)/)?.[1] || "2.0.0" };
+  }
+  if (/Electron\//.test(agent)) {
+    return { platform: "windows", version: agent.match(/bouffonade\/([\d.]+)/i)?.[1] || "2.0.0" };
+  }
+  return null;
+}
+
+function isNewer(candidate, current) {
+  return candidate.localeCompare(current, undefined, { numeric: true }) > 0;
+}
+
+async function checkUpdate() {
+  const installed = installedApp();
+  if (!installed) return;
+  try {
+    const release = (await request("api/version"))[installed.platform];
+    const available = Boolean(release) && isNewer(release.version, installed.version);
+    $("#update-banner").hidden = !available;
+    if (!available) return;
+    $("#update-text").textContent = `Mise à jour ${release.version} disponible.`;
+    $("#update-link").href = "https://github.com/jln06/Docabouffonade/releases/download/" +
+      `v${release.version}/${encodeURIComponent(release.file)}`;
+    // L'appli Android n'ouvre pas de nouvelle fenêtre : un lien d'un autre domaine part dans le navigateur.
+    if (installed.platform === "android") $("#update-link").removeAttribute("target");
+  } catch (error) {
+    console.warn("Vérification de mise à jour impossible :", error.message);
+  }
+}
+
 refresh();
 setInterval(() => { if (profile) refresh(); }, 15000);
+checkUpdate();
+setInterval(checkUpdate, 60 * 60 * 1000);
