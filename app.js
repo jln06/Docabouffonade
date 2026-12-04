@@ -41,8 +41,11 @@ async function request(url, body) {
   return result;
 }
 
+let retryTimer;
+
 async function refresh() {
   try {
+    clearTimeout(retryTimer);
     state = await request("api/state");
     profile = state.name;
     csrfToken = state.csrf;
@@ -53,12 +56,19 @@ async function refresh() {
     deliverNotifications();
     render();
   } catch (error) {
+    // Seul un refus du serveur (401) déconnecte. Une coupure (réveil du téléphone, serveur qui
+    // redémarre) ne doit pas afficher la connexion : on garde l'écran et on réessaie.
+    if (error.statusCode !== 401) {
+      showError(`Impossible de charger les données : ${error.message}`);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(refresh, 3000);
+      return;
+    }
     profile = "";
     state = null;
     pushActive = false;
     $("#login").hidden = false;
     $("#application").hidden = true;
-    if (error.statusCode !== 401) showError(`Impossible de charger les données : ${error.message}`);
   }
 }
 
