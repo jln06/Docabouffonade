@@ -1,0 +1,35 @@
+{
+  "name": "bouffonade",
+  "version": "1.0.0",
+  "description": "DOCA Bouffonade",
+  "author": "DOCA",
+  "main": "main.js",
+  "private": true,
+  "build": {
+    "appId": "fr.doca.bouffonade",
+    "productName": "Bouffonade",
+    "files": [
+      "main.js",
+      "icon.png",
+      "tray.png"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png"
+    },
+    "portable": {
+      "artifactName": "Bouffonade.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

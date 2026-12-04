@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+def signing = new File(System.getProperty('user.home'), '.bouffonade-signing')
+android {
+    namespace 'fr.doca.bouffonade'
+    compileSdk 36
+    defaultConfig { applicationId 'fr.doca.bouffonade'; minSdk 24; targetSdk 36; versionCode 1; versionName '1.0' }
+    signingConfigs {
+        release {
+            storeFile new File(signing, 'release.keystore')
+            storePassword new File(signing, 'password').text.trim()
+            keyAlias 'bouffonade'
+            keyPassword storePassword
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release } }
+}
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' }

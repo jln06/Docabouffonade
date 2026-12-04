@@ -48,6 +48,7 @@ async function refresh() {
     csrfToken = state.csrf;
     $("#login").hidden = true;
     $("#application").hidden = false;
+    if (!pushActive) await subscribePush();
     deliverNotifications();
     render();
   } catch (error) {
@@ -59,7 +60,28 @@ async function refresh() {
   }
 }
 
+let pushActive = false;
+
+// Abonne cet appareil au Web Push (sans effet là où il n'existe pas, par exemple dans l'EXE).
+async function subscribePush() {
+  if (!state.preferences.browser || !("serviceWorker" in navigator) || !("PushManager" in window) ||
+      !("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    await navigator.serviceWorker.register("sw.js");
+    const registration = await navigator.serviceWorker.ready;
+    const base64 = state.pushKey.replace(/-/g, "+").replace(/_/g, "/");
+    const applicationServerKey = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const subscription = await registration.pushManager.getSubscription() ||
+      await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+    await request("api/push-subscribe", { subscription: subscription.toJSON() });
+    pushActive = true;
+  } catch (error) {
+    console.warn("Web Push indisponible :", error.message);
+  }
+}
+
 function deliverNotifications() {
+  if (pushActive) return;
   if (!state.preferences.browser || !("Notification" in window) || Notification.permission !== "granted") return;
   const storageKey = `bouffonade-notified:${key(profile)}`;
   const delivered = (localStorage.getItem(storageKey) || "").split(",").filter(Boolean);
@@ -182,6 +204,8 @@ function render() {
         <button type="button" class="secondary" data-action="add-to-bouffonade" data-target="${escapeHtml(personName)}">+ Ajouter à une bouffonade</button>
       </div></div></article>`;
     $("#content").innerHTML = `
+      <section class="card settings"><h2>Groupe ${escapeHtml(state.group.name)}</h2>
+        <p>Code à donner à ceux qui doivent te rejoindre : <strong class="group-code">${escapeHtml(state.group.code)}</strong></p></section>
       <div class="section-heading"><h2>En ligne</h2><span class="count">${online.length}</span></div>
       ${online.length ? `<div class="cards">${online.map((person) => colleagueCard(person, true)).join("")}</div>` : '<div class="empty">Personne d’autre n’est en ligne pour le moment.</div>'}
       <div class="section-heading"><h2>Hors ligne</h2><span class="count">${offline.length}</span></div>
@@ -198,7 +222,7 @@ function render() {
       ${check("joins", "Collègues qui rejoignent une bouffonade à laquelle je participe", settings.joins)}
       ${check("pings", "Collègues qui me font signe", settings.pings)}
       ${check("browser", "Afficher aussi dans le navigateur", settings.browser)}
-      <p class="hint">Les alertes du navigateur nécessitent son autorisation et une page de l’application ouverte.</p>
+      <p class="hint">Les alertes nécessitent ton autorisation. Sur Android et dans un navigateur, elles arrivent même application fermée ; sur Windows, laisse l’application près de l’horloge.</p>
       </section>
       <section class="card settings"><h2>Mon mot de passe</h2>
       <form id="password-form">
@@ -278,7 +302,9 @@ $("#register-button").addEventListener("click", async () => {
     return;
   }
   try {
-    await request("api/register", { name: fullName, password });
+    await request("api/register", {
+      name: fullName, password, groupCode: $("#group-code").value, groupName: $("#group-name").value,
+    });
     $("#password").value = "";
     await refresh();
   } catch (error) { showError(error.message); }
@@ -288,6 +314,7 @@ async function logout() {
   try {
     await request("api/logout", {});
   } catch (error) { /* la session côté client est de toute façon réinitialisée. */ }
+  pushActive = false;
   profile = "";
   state = null;
   $("#full-name").value = "";

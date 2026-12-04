@@ -1,2 +1,10 @@
 data/
 backups/
+node_modules/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+dist/
+desktop/node_modules/
+desktop/dist/

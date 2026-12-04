@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Bouffonade</string>
+    <string name="asset_statements">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://server.taildf6ab1.ts.net:10000\"}}]</string>
+    <color name="theme">#5b3fd6</color>
+</resources>

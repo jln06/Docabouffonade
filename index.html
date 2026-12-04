@@ -6,6 +6,9 @@
   <base href="__BASE_PATH__">
   <title>DOCA Bouffonade</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <meta name="theme-color" content="#5b3fd6">
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -19,8 +22,13 @@
       <label for="password">Mot de passe</label>
       <input id="password" type="password" required minlength="8" maxlength="200" autocomplete="current-password">
       <button class="primary" type="submit">Se connecter</button>
+      <hr>
+      <p class="hint">Nouveau compte : indique le code de ton groupe, <em>ou</em> le nom d’un groupe à créer.</p>
+      <label for="group-code">Code de groupe</label>
+      <input id="group-code" maxlength="20" autocomplete="off" autocapitalize="characters">
+      <label for="group-name">Ou nouveau groupe</label>
+      <input id="group-name" maxlength="40" autocomplete="off">
       <button id="register-button" class="secondary wide" type="button">Première connexion : créer mon compte</button>
-      <p class="hint">Première visite ? Saisis ton prénom et nom et un mot de passe, puis clique sur « Créer mon compte ».</p>
     </form>
   </div>
   <div id="application" class="layout" hidden>

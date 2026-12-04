@@ -54,12 +54,19 @@ const [, , command, arg1, arg2] = process.argv;
 const data = load();
 if (!Array.isArray(data.accounts)) data.accounts = [];
 
+// « invite » et « add » prennent le code du groupe en dernier argument.
+function requireGroup(code) {
+  const group = (data.groups || []).find((item) => item.code === code);
+  if (!group) throw new Error("Code de groupe inconnu (voir la commande « groups »).");
+  return group.id;
+}
+
 if (command === "invite") {
   const accountName = requireName(arg1);
   if (data.accounts.some((account) => key(account.name) === key(accountName))) {
     throw new Error(`Un compte "${accountName}" existe déjà.`);
   }
-  data.accounts.push({ name: accountName, salt: null, hash: null, createdAt: new Date().toISOString() });
+  data.accounts.push({ name: accountName, salt: null, hash: null, groupId: requireGroup(arg2), createdAt: new Date().toISOString() });
   save(data);
   console.log(`Invitation créée pour : ${accountName}. Cette personne crée son mot de passe dans l'appli (« Première connexion »).`);
 } else if (command === "add") {
@@ -69,7 +76,7 @@ if (command === "invite") {
     throw new Error(`Un compte "${accountName}" existe déjà.`);
   }
   const { salt, hash } = hashPassword(password);
-  data.accounts.push({ name: accountName, salt, hash, createdAt: new Date().toISOString() });
+  data.accounts.push({ name: accountName, salt, hash, groupId: requireGroup(process.argv[5]), createdAt: new Date().toISOString() });
   save(data);
   console.log(`Compte créé : ${accountName}`);
 } else if (command === "reset-password") {
@@ -89,6 +96,8 @@ if (command === "invite") {
   if (data.accounts.length === before) throw new Error(`Aucun compte "${accountName}".`);
   save(data);
   console.log(`Compte supprimé : ${accountName}`);
+} else if (command === "groups") {
+  for (const group of data.groups || []) console.log(`- ${group.name} : ${group.code}`);
 } else if (command === "list") {
   if (!data.accounts.length) console.log("Aucun compte.");
   for (const account of data.accounts) {
@@ -96,6 +105,6 @@ if (command === "invite") {
     console.log(`- ${account.name}${pending} (créé le ${account.createdAt || "?"})`);
   }
 } else {
-  console.log("Usage : node scripts/manage-accounts.js <invite|add|reset-password|remove|list> \"Prénom Nom\" [mot de passe]");
+  console.log("Usage : node scripts/manage-accounts.js <invite|add|reset-password|remove|list|groups> (invite \"Nom\" CODE, add \"Nom\" \"mot de passe\" CODE)");
   process.exitCode = 1;
 }

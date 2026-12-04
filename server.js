@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ranking } = require("./ranking");
 const { statistics } = require("./statistics");
+const { createPush, validSubscription } = require("./push");
 
 const PORT = Number(process.env.PORT || 4173);
 const DATA_FILE = process.env.BOUFFONADE_DATA || path.join(__dirname, "data", "bouffonades.json");
@@ -17,14 +18,21 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || `http://127.0.0.1:${PORT
 const COOKIE_SECURE = process.env.COOKIE_SECURE !== "false";
 const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const SESSION_DURATION = 30 * 24 * 60 * 60 * 1000;
+const push = createPush(path.dirname(DATA_FILE), process.env.PUSH_SUBJECT || "https://github.com/jln06/Docabouffonade");
+// Empreinte du certificat de l'APK : prouve à Android que l'appli et ce site vont ensemble.
+const ASSETLINKS_FILE = path.join(path.dirname(DATA_FILE), "assetlinks.json");
 const files = {
+  [BASE_PATH + "sw.js"]: ["sw.js", "text/javascript; charset=utf-8"],
+  [BASE_PATH + "manifest.webmanifest"]: ["manifest.webmanifest", "application/manifest+json"],
+  [BASE_PATH + "icon-192.png"]: ["icon-192.png", "image/png"],
+  [BASE_PATH + "icon-512.png"]: ["icon-512.png", "image/png"],
   [BASE_PATH + "styles.css"]: ["styles.css", "text/css; charset=utf-8"],
   [BASE_PATH + "app.js"]: ["app.js", "text/javascript; charset=utf-8"],
 };
 const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8").replace("__BASE_PATH__", PUBLIC_PATH);
 
 function load() {
-  if (!fs.existsSync(DATA_FILE)) return { accounts: [], events: [], notifications: [], preferences: {}, sessions: [] };
+  if (!fs.existsSync(DATA_FILE)) return { groups: [], accounts: [], events: [], notifications: [], preferences: {}, sessions: [] };
   const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.events)) {
     throw new Error("Le fichier de données est invalide.");
@@ -36,7 +44,22 @@ function load() {
       Array.isArray(parsed.preferences) || !Array.isArray(parsed.sessions)) {
     throw new Error("Les paramètres de notification ou de session sont invalides.");
   }
+  migrateGroups(parsed);
   return parsed;
+}
+
+// Code de groupe : 8 caractères sans ambiguïté (ni 0/O, ni 1/I/L).
+function newGroupCode() {
+  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  return Array.from({ length: 8 }, () => alphabet[crypto.randomInt(alphabet.length)]).join("");
+}
+
+// Les comptes et bouffonades d'avant les groupes rejoignent un premier groupe « DOCA ».
+function migrateGroups(parsed) {
+  if (Array.isArray(parsed.groups)) return;
+  const group = { id: crypto.randomUUID(), name: "DOCA", code: newGroupCode() };
+  parsed.groups = [group];
+  for (const item of [...parsed.accounts, ...(parsed.events || [])]) item.groupId = group.id;
 }
 
 let data = load();
@@ -64,6 +87,8 @@ function initializeAttendance() {
 }
 
 initializeAttendance();
+// Fige la migration sur disque : sinon l'identifiant et le code du groupe changeraient à chaque lecture.
+if (fs.existsSync(DATA_FILE)) save(data);
 
 function clean() {
   const cutoff = Date.now() - RETENTION;
@@ -115,6 +140,25 @@ function minutes(value) {
   return value;
 }
 
+// Envoie en push les notifications apparues depuis « before », aux appareils encore connectés.
+function pushNewNotifications(before) {
+  for (const item of data.notifications.filter((entry) => !before.has(entry.id))) {
+    if (!preferences(data, item.person).browser) continue;
+    for (const subscription of data.pushSubscriptions || []) {
+      if (!data.sessions.some((session) => session.token === subscription.token && key(session.name) === key(item.person))) continue;
+      push.send(subscription, { id: item.id, message: item.message }).catch((error) => {
+        if (error.statusCode === 404 || error.statusCode === 410) {
+          const next = load();
+          next.pushSubscriptions = (next.pushSubscriptions || []).filter((entry) => entry.endpoint !== subscription.endpoint);
+          save(next);
+        } else {
+          console.error("Push impossible :", error.statusCode || error.message);
+        }
+      });
+    }
+  }
+}
+
 function status(event) {
   const now = Date.now();
   if (Date.parse(event.end) <= now) return "finished";
@@ -133,6 +177,31 @@ function verifyPassword(password, account) {
   const candidate = crypto.scryptSync(password, salt, 64);
   const expected = Buffer.from(account.hash, "hex");
   return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
+
+function groupMembers(storeData, groupId) {
+  return storeData.accounts.filter((account) => account.groupId === groupId);
+}
+
+function findMember(storeData, groupId, personName) {
+  return groupMembers(storeData, groupId).find((account) => key(account.name) === key(personName));
+}
+
+const MAX_GROUPS = 100;
+// Détermine le groupe d'une inscription : code d'un groupe existant, ou création d'un nouveau.
+function resolveGroup(next, body) {
+  const code = text(body.groupCode ?? "", 20, "Code de groupe").replace(/[\s-]/g, "").toUpperCase();
+  const groupName = text(body.groupName ?? "", 40, "Nom du groupe");
+  if (code) {
+    const group = next.groups.find((item) => item.code === code);
+    if (!group) throw httpError(403, "Code de groupe inconnu.");
+    return group;
+  }
+  if (!groupName) throw httpError(400, "Saisis le code de ton groupe, ou le nom d’un nouveau groupe à créer.");
+  if (next.groups.length >= MAX_GROUPS) throw httpError(403, "Nombre maximum de groupes atteint.");
+  const group = { id: crypto.randomUUID(), name: groupName, code: newGroupCode() };
+  next.groups.push(group);
+  return group;
 }
 
 function findAccount(storeData, personName) {
@@ -278,7 +347,7 @@ function handleLogin(body, res) {
 
 // Limites globales sur l'inscription : évite qu'un script crée des comptes en boucle
 // (chaque inscription réussie réécrit tout le fichier de données sur disque).
-const MAX_ACCOUNTS = 60;
+const MAX_ACCOUNTS = 500;
 const REGISTER_WINDOW = 10 * 60 * 1000;
 const MAX_REGISTRATIONS_PER_WINDOW = 20;
 let registrationTimestamps = [];
@@ -305,10 +374,21 @@ function handleRegister(body, res) {
   if (password.length < 8 || password.length > 200) {
     throw httpError(400, "Le mot de passe doit contenir au moins 8 caractères.");
   }
-  clearLoginFailures(identifier);
   const next = structuredClone(data);
-  const { salt, hash } = hashPassword(password);
+  let group;
+  try {
+    group = resolveGroup(next, body);
+  } catch (error) {
+    recordLoginFailure(identifier);
+    registrationTimestamps.push(Date.now()); // freine aussi la recherche de codes au hasard
+    throw error;
+  }
   let nextAccount = findAccount(next, requested);
+  if (nextAccount && nextAccount.groupId !== group.id) {
+    throw httpError(409, "Ce nom est réservé dans un autre groupe.");
+  }
+  clearLoginFailures(identifier);
+  const { salt, hash } = hashPassword(password);
   if (nextAccount) {
     nextAccount.salt = salt;
     nextAccount.hash = hash;
@@ -316,7 +396,7 @@ function handleRegister(body, res) {
     if (next.accounts.length >= MAX_ACCOUNTS) {
       throw httpError(403, "Nombre maximum de comptes atteint. Demande à l'organisateur d'augmenter la limite.");
     }
-    nextAccount = { name: requested, salt, hash, createdAt: new Date().toISOString() };
+    nextAccount = { name: requested, salt, hash, groupId: group.id, createdAt: new Date().toISOString() };
     next.accounts.push(nextAccount);
   }
   const result = createSession(next, nextAccount.name, res);
@@ -352,8 +432,9 @@ function handleChangePassword(req, body) {
   return { ok: true };
 }
 
-function handlePost(route, body, actor) {
+function handlePost(route, body, actor, token) {
   const next = structuredClone(data);
+  const { groupId } = findAccount(next, actor);
 
   if (route === "/api/preferences") {
     const settings = body.preferences;
@@ -369,12 +450,23 @@ function handlePost(route, body, actor) {
   if (route === "/api/ping") {
     const target = name(body.to);
     if (key(target) === key(actor)) throw new Error("Tu ne peux pas te faire signe à toi-même.");
-    if (!findAccount(next, target)) throw new Error(`« ${target} » n'a pas de compte Bouffonade.`);
+    if (!findMember(next, groupId, target)) throw new Error(`« ${target} » n'a pas de compte Bouffonade.`);
     const cooldownKey = `${key(actor)}>${key(target)}`;
     const wait = pingCooldown(cooldownKey);
     if (wait > 0) throw new Error(`Attends encore ${Math.ceil(wait / 1000)} s avant de refaire signe à cette personne.`);
     recordPing(cooldownKey);
     notify(next, target, "pings", `${actor} te fait signe ! 👋`);
+    save(next);
+    return { ok: true };
+  }
+  if (route === "/api/push-subscribe") {
+    if (!validSubscription(body.subscription)) throw new Error("Abonnement aux notifications invalide.");
+    const { endpoint, keys } = body.subscription;
+    const others = (next.pushSubscriptions || []).filter((item) => item.endpoint !== endpoint &&
+      next.sessions.some((session) => session.token === item.token));
+    const mine = others.filter((item) => item.token === token);
+    next.pushSubscriptions = others.filter((item) => !mine.slice(0, -4).includes(item));
+    next.pushSubscriptions.push({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, token });
     save(next);
     return { ok: true };
   }
@@ -398,7 +490,7 @@ function handlePost(route, body, actor) {
     const invitees = [];
     for (const raw of body.invitees) {
       const invitee = name(raw);
-      if (!findAccount(next, invitee)) throw new Error(`« ${invitee} » n'a pas de compte Bouffonade.`);
+      if (!findMember(next, groupId, invitee)) throw new Error(`« ${invitee} » n'a pas de compte Bouffonade.`);
       if (key(invitee) !== key(actor) && !invitees.some((item) => key(item.name) === key(invitee))) {
         invitees.push({ name: invitee, status: "pending" });
       }
@@ -407,7 +499,7 @@ function handlePost(route, body, actor) {
       id: crypto.randomUUID(), title, location, organizer: actor,
       start: new Date(start).toISOString(),
       end: new Date(start + duration * 60000).toISOString(),
-      participants: [actor], invitees, type: body.type, participantStatuses: [],
+      groupId, participants: [actor], invitees, type: body.type, participantStatuses: [],
       attendance: [{ name: actor, joined: new Date().toISOString(), left: null }],
     };
     next.events.push(event);
@@ -418,7 +510,7 @@ function handlePost(route, body, actor) {
     return { ok: true };
   }
 
-  const event = next.events.find((item) => item.id === body.id);
+  const event = next.events.find((item) => item.id === body.id && item.groupId === groupId);
   if (!event) throw new Error("Cette bouffonade est introuvable.");
   if (status(event) === "finished") throw new Error("Cette bouffonade est terminée.");
   const isOrganizer = key(actor) === key(event.organizer);
@@ -463,7 +555,7 @@ function handlePost(route, body, actor) {
   } else if (route === "/api/invite") {
     if (!isOrganizer) throw new Error("Seul l'organisateur peut inviter des collègues.");
     const invitee = name(body.invitee);
-    if (!findAccount(next, invitee)) throw new Error(`« ${invitee} » n'a pas de compte Bouffonade.`);
+    if (!findMember(next, groupId, invitee)) throw new Error(`« ${invitee} » n'a pas de compte Bouffonade.`);
     if (key(invitee) === key(actor) || event.participants.some((item) => key(item) === key(invitee))) {
       throw new Error("Cette personne participe déjà.");
     }
@@ -500,6 +592,9 @@ const server = http.createServer((req, res) => {
     if (req.method === "GET" && url.pathname === BASE_PATH) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS });
       res.end(indexHtml);
+    } else if (req.method === "GET" && url.pathname.endsWith("/.well-known/assetlinks.json") && fs.existsSync(ASSETLINKS_FILE)) {
+      res.writeHead(200, { "Content-Type": "application/json", ...SECURITY_HEADERS });
+      res.end(fs.readFileSync(ASSETLINKS_FILE));
     } else if (req.method === "GET" && files[url.pathname]) {
       const [filename, mime] = files[url.pathname];
       res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store", ...SECURITY_HEADERS });
@@ -507,16 +602,22 @@ const server = http.createServer((req, res) => {
     } else if (req.method === "GET" && url.pathname === BASE_PATH + "api/state") {
       const actor = requireActor(req);
       const session = currentSession(req);
+      const account = findAccount(data, actor);
+      const group = data.groups.find((item) => item.id === account.groupId);
+      const members = groupMembers(data, group.id).map((item) => item.name);
+      const events = data.events.filter((event) => event.groupId === group.id);
       response(res, 200, {
+        group: { name: group.name, code: group.code },
+        pushKey: push.publicKey,
         name: actor,
         csrf: session.csrf,
-        people: data.accounts.map((account) => account.name),
-        events: data.events.map((event) => ({ ...event, status: status(event) })),
-        ranking: ranking(data.events),
-        statistics: statistics(data.events),
+        people: members,
+        events: events.map((event) => ({ ...event, status: status(event) })),
+        ranking: ranking(events),
+        statistics: statistics(events),
         notifications: data.notifications.filter((item) => key(item.person) === key(actor)).reverse(),
         preferences: preferences(data, actor),
-        onlineUsers: data.accounts.map((account) => account.name).filter((personName) => isOnline(personName)),
+        onlineUsers: members.filter((personName) => isOnline(personName)),
       });
     } else if (req.method === "POST" && url.pathname.startsWith(BASE_PATH + "api/")) {
       if (!req.headers["content-type"]?.startsWith("application/json")) {
@@ -554,7 +655,9 @@ const server = http.createServer((req, res) => {
             const account = findAccount(data, session.name);
             if (!account) throw httpError(401, "Ce compte n'existe plus.");
             touchPresence(account.name);
-            result = handlePost(route, body, account.name);
+            const before = new Set(data.notifications.map((item) => item.id));
+            result = handlePost(route, body, account.name, session.token);
+            pushNewNotifications(before);
           }
           response(res, 200, result);
         } catch (error) {
