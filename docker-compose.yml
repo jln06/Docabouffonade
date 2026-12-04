@@ -8,7 +8,9 @@ services:
       - "127.0.0.1:4173:4173"
     volumes:
       - ./data:/app/data
+      - /home/jl/bouffonade-firebase/bouffonade-firebase-adminsdk-fbsvc-4ded4546da.json:/app/secrets/fcm.json:ro
     environment:
+      FCM_KEY_FILE: "/app/secrets/fcm.json"
       PORT: "4173"
       HOST: "0.0.0.0"
       BOUFFONADE_DATA: "/app/data/bouffonades.json"

@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const { ranking } = require("./ranking");
 const { statistics } = require("./statistics");
 const { createPush, validSubscription } = require("./push");
+const { createFcm } = require("./fcm");
 
 const PORT = Number(process.env.PORT || 4173);
 const DATA_FILE = process.env.BOUFFONADE_DATA || path.join(__dirname, "data", "bouffonades.json");
@@ -19,6 +20,7 @@ const COOKIE_SECURE = process.env.COOKIE_SECURE !== "false";
 const RETENTION = 30 * 24 * 60 * 60 * 1000;
 const SESSION_DURATION = 30 * 24 * 60 * 60 * 1000;
 const push = createPush(path.dirname(DATA_FILE), process.env.PUSH_SUBJECT || "https://github.com/jln06/Docabouffonade");
+const fcm = createFcm(process.env.FCM_KEY_FILE);
 // Empreinte du certificat de l'APK : prouve à Android que l'appli et ce site vont ensemble.
 const ASSETLINKS_FILE = path.join(path.dirname(DATA_FILE), "assetlinks.json");
 const files = {
@@ -138,6 +140,26 @@ function minutes(value) {
     throw new Error("La durée doit être comprise entre 1 et 480 minutes.");
   }
   return value;
+}
+
+// Même chose pour les appareils de l'appli Android.
+function sendNativeNotifications(before) {
+  if (!fcm) return;
+  for (const item of data.notifications.filter((entry) => !before.has(entry.id))) {
+    if (!preferences(data, item.person).browser) continue;
+    for (const device of data.fcmTokens || []) {
+      if (!data.sessions.some((session) => session.token === device.session && key(session.name) === key(item.person))) continue;
+      fcm.send(device.token, item).catch((error) => {
+        if (error.statusCode === 404) {
+          const next = load();
+          next.fcmTokens = (next.fcmTokens || []).filter((entry) => entry.token !== device.token);
+          save(next);
+        } else {
+          console.error("Firebase impossible :", error.message);
+        }
+      });
+    }
+  }
 }
 
 // Envoie en push les notifications apparues depuis « before », aux appareils encore connectés.
@@ -436,6 +458,15 @@ function handlePost(route, body, actor, token) {
   const next = structuredClone(data);
   const { groupId } = findAccount(next, actor);
 
+  if (route === "/api/fcm-register") {
+    if (typeof body.token !== "string" || !/^[\w:-]{20,4096}$/.test(body.token)) throw new Error("Appareil invalide.");
+    // Un appareil n'appartient qu'à sa dernière session ; les sessions disparues sont purgées.
+    next.fcmTokens = (next.fcmTokens || []).filter((entry) => entry.token !== body.token &&
+      next.sessions.some((session) => session.token === entry.session));
+    next.fcmTokens.push({ token: body.token, session: token });
+    save(next);
+    return { ok: true };
+  }
   if (route === "/api/preferences") {
     const settings = body.preferences;
     if (!settings || ["invitations", "joins", "pings", "browser"].some((item) => typeof settings[item] !== "boolean")) {
@@ -658,6 +689,7 @@ const server = http.createServer((req, res) => {
             const before = new Set(data.notifications.map((item) => item.id));
             result = handlePost(route, body, account.name, session.token);
             pushNewNotifications(before);
+            sendNativeNotifications(before);
           }
           response(res, 200, result);
         } catch (error) {

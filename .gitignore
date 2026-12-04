@@ -8,3 +8,5 @@ android/local.properties
 dist/
 desktop/node_modules/
 desktop/dist/
+mobile/node_modules/
+mobile/android/app/google-services.json

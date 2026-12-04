@@ -54,6 +54,7 @@ async function refresh() {
   } catch (error) {
     profile = "";
     state = null;
+    pushActive = false;
     $("#login").hidden = false;
     $("#application").hidden = true;
     if (error.statusCode !== 401) showError(`Impossible de charger les données : ${error.message}`);
@@ -62,8 +63,37 @@ async function refresh() {
 
 let pushActive = false;
 
+// Présent uniquement dans l'appli Android (Capacitor).
+const nativePush = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins.PushNotifications : null;
+let nativeListening = false;
+
+async function registerNative() {
+  if (!state.preferences.browser || (await nativePush.checkPermissions()).receive !== "granted") return;
+  if (!nativeListening) {
+    nativeListening = true;
+    await nativePush.addListener("registration", async ({ value }) => {
+      try {
+        await request("api/fcm-register", { token: value });
+      } catch (error) {
+        pushActive = false;
+        showError(`Notifications non enregistrées : ${error.message}`);
+      }
+    });
+    await nativePush.addListener("registrationError", () => {
+      pushActive = false;
+      showError("Impossible d’activer les notifications sur cet appareil.");
+    });
+  }
+  pushActive = true;
+  await nativePush.register();
+}
+
 // Abonne cet appareil au Web Push (sans effet là où il n'existe pas, par exemple dans l'EXE).
 async function subscribePush() {
+  if (nativePush) {
+    await registerNative().catch((error) => console.warn("Notifications natives :", error.message));
+    return;
+  }
   if (!state.preferences.browser || !("serviceWorker" in navigator) || !("PushManager" in window) ||
       !("Notification" in window) || Notification.permission !== "granted") return;
   try {
@@ -81,7 +111,7 @@ async function subscribePush() {
 }
 
 function deliverNotifications() {
-  if (pushActive) return;
+  if (nativePush || pushActive) return;
   if (!state.preferences.browser || !("Notification" in window) || Notification.permission !== "granted") return;
   const storageKey = `bouffonade-notified:${key(profile)}`;
   const delivered = (localStorage.getItem(storageKey) || "").split(",").filter(Boolean);
@@ -221,7 +251,7 @@ function render() {
       ${check("invitations", "Invitations reçues", settings.invitations)}
       ${check("joins", "Collègues qui rejoignent une bouffonade à laquelle je participe", settings.joins)}
       ${check("pings", "Collègues qui me font signe", settings.pings)}
-      ${check("browser", "Afficher aussi dans le navigateur", settings.browser)}
+      ${check("browser", "Notifier aussi mon appareil", settings.browser)}
       <p class="hint">Les alertes nécessitent ton autorisation. Sur Android et dans un navigateur, elles arrivent même application fermée ; sur Windows, laisse l’application près de l’horloge.</p>
       </section>
       <section class="card settings"><h2>Mon mot de passe</h2>
@@ -600,14 +630,15 @@ $("#content").addEventListener("change", async (event) => {
   } else if (target.matches("[data-preference]")) {
     const setting = target.dataset.preference;
     if (setting === "browser" && target.checked) {
-      if (!("Notification" in window)) {
+      if (!nativePush && !("Notification" in window)) {
         target.checked = false;
         showError("Ce navigateur ne prend pas en charge les notifications.");
         return;
       }
       let permission;
       try {
-        permission = await Notification.requestPermission();
+        permission = nativePush ? (await nativePush.requestPermissions()).receive
+          : await Notification.requestPermission();
       } catch (error) {
         target.checked = false;
         showError(`Impossible de demander l’autorisation : ${error.message}`);
