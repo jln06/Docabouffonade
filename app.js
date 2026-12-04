@@ -48,6 +48,7 @@ async function refresh() {
     csrfToken = state.csrf;
     $("#login").hidden = true;
     $("#application").hidden = false;
+    await checkDevice();
     if (!pushActive) await subscribePush();
     deliverNotifications();
     render();
@@ -66,6 +67,60 @@ let pushActive = false;
 // Présent uniquement dans l'appli Android (Capacitor).
 const nativePush = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins.PushNotifications : null;
 let nativeListening = false;
+
+// État des notifications sur CET appareil (la préférence « browser », elle, suit le compte) :
+// granted, prompt, denied, install (iPhone : site pas ouvert depuis l'écran d'accueil) ou unsupported.
+let deviceStatus = "prompt";
+const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+async function checkDevice() {
+  if (nativePush) {
+    const { receive } = await nativePush.checkPermissions().catch(() => ({ receive: "prompt" }));
+    deviceStatus = receive === "granted" || receive === "denied" ? receive : "prompt";
+  } else if (!("Notification" in window)) {
+    deviceStatus = isIos && !navigator.standalone ? "install" : "unsupported";
+  } else {
+    deviceStatus = Notification.permission === "default" ? "prompt" : Notification.permission;
+  }
+}
+
+// Doit être appelée directement depuis un clic : iOS refuse sinon d'afficher la demande.
+async function askDevicePermission() {
+  if (!nativePush && !("Notification" in window)) {
+    await checkDevice();
+    showError(deviceStatus === "install"
+      ? "Sur iPhone, ajoute d’abord Bouffonade à l’écran d’accueil, puis ouvre-la depuis l’icône."
+      : "Cet appareil ne prend pas en charge les notifications.");
+    return false;
+  }
+  try {
+    const permission = nativePush ? (await nativePush.requestPermissions()).receive
+      : await Notification.requestPermission();
+    await checkDevice();
+    if (permission === "granted") return true;
+    showError("Les notifications n’ont pas été autorisées sur cet appareil.");
+  } catch (error) {
+    showError(`Impossible de demander l’autorisation : ${error.message}`);
+  }
+  return false;
+}
+
+function deviceNotice() {
+  if (deviceStatus === "granted") return '<p class="hint">✓ Notifications actives sur cet appareil.</p>';
+  if (deviceStatus === "prompt") {
+    return '<button type="button" class="secondary" data-enable-device>🔔 Activer les notifications sur cet appareil</button>';
+  }
+  if (deviceStatus === "denied") {
+    return `<p class="hint">Les notifications sont bloquées sur cet appareil. ${isIos
+      ? "Réactive-les dans Réglages → Notifications → Bouffonade."
+      : "Réactive-les dans les réglages du navigateur pour ce site, puis recharge la page."}</p>`;
+  }
+  if (deviceStatus === "install") {
+    return "<p class=\"hint\">Sur iPhone, les notifications ne marchent que dans l’appli : dans Safari, touche Partager → « Sur l’écran d’accueil », puis ouvre Bouffonade depuis l’icône.</p>";
+  }
+  return '<p class="hint">Cet appareil ne prend pas en charge les notifications.</p>';
+}
 
 async function registerNative() {
   if (!state.preferences.browser || (await nativePush.checkPermissions()).receive !== "granted") return;
@@ -251,8 +306,9 @@ function render() {
       ${check("invitations", "Invitations reçues", settings.invitations)}
       ${check("joins", "Collègues qui rejoignent une bouffonade à laquelle je participe", settings.joins)}
       ${check("pings", "Collègues qui me font signe", settings.pings)}
-      ${check("browser", "Notifier aussi mon appareil", settings.browser)}
-      <p class="hint">Les alertes nécessitent ton autorisation. Sur Android et dans un navigateur, elles arrivent même application fermée ; sur Windows, laisse l’application près de l’horloge.</p>
+      ${check("browser", "Notifier aussi mes appareils", settings.browser)}
+      ${settings.browser ? deviceNotice() : ""}
+      <p class="hint">Les alertes nécessitent ton autorisation. Sur Android, iPhone et dans un navigateur, elles arrivent même application fermée ; sur Windows, laisse l’application près de l’horloge.</p>
       </section>
       <section class="card settings"><h2>Mon mot de passe</h2>
       <form id="password-form">
@@ -629,26 +685,9 @@ $("#content").addEventListener("change", async (event) => {
     }
   } else if (target.matches("[data-preference]")) {
     const setting = target.dataset.preference;
-    if (setting === "browser" && target.checked) {
-      if (!nativePush && !("Notification" in window)) {
-        target.checked = false;
-        showError("Ce navigateur ne prend pas en charge les notifications.");
-        return;
-      }
-      let permission;
-      try {
-        permission = nativePush ? (await nativePush.requestPermissions()).receive
-          : await Notification.requestPermission();
-      } catch (error) {
-        target.checked = false;
-        showError(`Impossible de demander l’autorisation : ${error.message}`);
-        return;
-      }
-      if (permission !== "granted") {
-        target.checked = false;
-        showError("Le navigateur n’a pas autorisé les notifications.");
-        return;
-      }
+    if (setting === "browser" && target.checked && !(await askDevicePermission())) {
+      target.checked = false;
+      return;
     }
     const updated = { ...state.preferences, [setting]: target.checked };
     try {
@@ -658,6 +697,18 @@ $("#content").addEventListener("change", async (event) => {
       showError(error.message);
       render();
     }
+  }
+});
+
+$("#content").addEventListener("click", async (event) => {
+  const enable = event.target.closest("[data-enable-device]");
+  if (!enable) return;
+  enable.disabled = true;
+  if (await askDevicePermission()) {
+    pushActive = false;
+    await refresh();
+  } else {
+    render();
   }
 });
 
