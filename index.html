@@ -21,19 +21,25 @@
     <form id="login-form" class="login-card">
       <div class="logo">✦</div>
       <h1>DOCA Bouffonade</h1>
-      <p>La pause qui rassemble. Connecte-toi avec ton compte.</p>
+      <p>La pause qui rassemble.</p>
+      <div class="tabs">
+        <button type="button" class="secondary active" data-auth="login" aria-pressed="true">Se connecter</button>
+        <button type="button" class="secondary" data-auth="register" aria-pressed="false">Créer un compte</button>
+      </div>
       <label for="full-name">Prénom et nom</label>
       <input id="full-name" required minlength="3" maxlength="80" autocomplete="username" placeholder="Camille Martin">
-      <label for="password">Mot de passe</label>
+      <label for="password">Mot de passe <span id="password-hint" class="hint" hidden>· 8 caractères minimum</span></label>
       <input id="password" type="password" required minlength="8" maxlength="200" autocomplete="current-password">
-      <button class="primary" type="submit">Se connecter</button>
-      <hr>
-      <p class="hint">Nouveau compte : indique le code de ton groupe, <em>ou</em> le nom d’un groupe à créer.</p>
-      <label for="group-code">Code de groupe</label>
-      <input id="group-code" maxlength="20" autocomplete="off" autocapitalize="characters">
-      <label for="group-name">Ou nouveau groupe</label>
-      <input id="group-name" maxlength="40" autocomplete="off">
-      <button id="register-button" class="secondary wide" type="button">Première connexion : créer mon compte</button>
+      <div id="register-fields" hidden>
+        <p class="hint">Un <strong>groupe</strong> est un espace privé : seuls ses membres voient ses bouffonades et peuvent s’inviter. Un compte appartient à un seul groupe.</p>
+        <label class="check"><input type="radio" name="group-mode" value="join" checked> Rejoindre mes collègues</label>
+        <label class="check"><input type="radio" name="group-mode" value="create"> Créer un nouveau groupe</label>
+        <div id="join-field"><label for="group-code">Code de groupe <span class="hint">· demande-le à un membre</span></label>
+          <input id="group-code" maxlength="20" autocomplete="off" autocapitalize="characters"></div>
+        <div id="create-field" hidden><label for="group-name">Nom du groupe</label>
+          <input id="group-name" maxlength="40" autocomplete="off" placeholder="Équipe du 2e étage"></div>
+      </div>
+      <button id="auth-submit" class="primary" type="submit">Se connecter</button>
     </form>
   </div>
   <div id="application" class="layout" hidden>
@@ -42,15 +48,15 @@
       <nav class="navigation" aria-label="Navigation">
         <button data-page="home" class="nav-button active">⌂ &nbsp; Accueil</button>
         <button data-page="invitations" class="nav-button">✉ &nbsp; Invitations <span class="badge" id="invite-count"></span></button>
-        <button data-page="colleagues" class="nav-button">👥 &nbsp; Collègues <span class="badge" id="online-count"></span></button>
+        <button data-page="colleagues" class="nav-button">👥 &nbsp; Mon groupe <span class="badge" id="online-count"></span></button>
         <button data-page="notifications" class="nav-button">♧ &nbsp; Notifications <span class="badge" id="notification-count"></span></button>
         <button data-page="history" class="nav-button">◷ &nbsp; Historique</button>
         <button data-page="ranking" class="nav-button">★ &nbsp; Top 10</button>
       </nav>
-      <div class="sidebar-bottom"><span id="profile-name"></span><button id="change-profile" class="link-button" type="button">Se déconnecter</button></div>
+      <div class="sidebar-bottom"><button type="button" class="link-button" data-news>✨ Quoi de neuf</button><span id="profile-name"></span><button id="change-profile" class="link-button" type="button">Se déconnecter</button></div>
     </aside>
     <main>
-      <div class="topbar"><span>Votre espace convivial</span><span id="profile-top"></span></div>
+      <div class="topbar"><span id="group-title">Votre espace convivial</span><span id="profile-top"></span></div>
       <div class="heading"><div><h1 id="page-title">Les bouffonades 👋</h1><p id="page-description">Une pause, une rencontre, et c’est parti pour la bouffonade.</p></div><button id="open-create" class="primary" type="button">+ Envie de bouffonner ?</button></div>
       <div id="filters" class="filters">
         <label>Bâtiment<select id="filter-building"><option value="">Tous</option><option>Iéna</option><option>Wagram</option><option>Autre</option></select></label>
@@ -64,7 +70,7 @@
     <nav class="mobile-nav" aria-label="Navigation mobile">
       <button data-page="home" class="active"><span class="mobile-nav-icon">⌂</span><span class="mobile-nav-label">Accueil</span></button>
       <button data-page="invitations"><span class="mobile-nav-icon">✉<span class="badge" id="mobile-invite-count"></span></span><span class="mobile-nav-label">Invitations</span></button>
-      <button data-page="colleagues"><span class="mobile-nav-icon">👥<span class="badge" id="mobile-online-count"></span></span><span class="mobile-nav-label">Collègues</span></button>
+      <button data-page="colleagues"><span class="mobile-nav-icon">👥<span class="badge" id="mobile-online-count"></span></span><span class="mobile-nav-label">Groupe</span></button>
       <button data-page="notifications"><span class="mobile-nav-icon">♧<span class="badge" id="mobile-notification-count"></span></span><span class="mobile-nav-label">Alertes</span></button>
       <button id="mobile-more" type="button"><span class="mobile-nav-icon">⋯</span><span class="mobile-nav-label">Plus</span></button>
     </nav>
@@ -74,8 +80,14 @@
     <div class="more-menu-list">
       <button type="button" class="secondary wide" data-page="history">◷ Historique</button>
       <button type="button" class="secondary wide" data-page="ranking">★ Top 10 des bouffonneurs</button>
+      <button type="button" class="secondary wide" data-news>✨ Quoi de neuf</button>
       <button type="button" class="secondary wide danger" id="mobile-logout">Se déconnecter</button>
     </div>
+  </dialog>
+  <dialog id="news-dialog">
+    <div class="dialog-heading"><div><h2>Quoi de neuf ✨</h2></div><button type="button" class="close" data-close="news-dialog" aria-label="Fermer">×</button></div>
+    <ul id="news-list"></ul>
+    <button type="button" class="primary wide" data-close="news-dialog">J’ai compris</button>
   </dialog>
   <dialog id="create-dialog">
     <form id="create-form">

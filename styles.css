@@ -35,6 +35,11 @@ h3 { font-size: 16px; }
 .count, .hint { color: #5d6a80; font-size: 12px; }
 .cards { display: grid; gap: 12px; }
 .notice-banner { margin-bottom: 22px; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px; }
+.tabs .active { background: #dde6f7; border-color: #2f6fea; }
+.login-card label { margin-top: 12px; }
+#news-list { padding-left: 20px; margin: 18px 0; line-height: 1.5; font-size: 14px; }
+#news-list li { margin-bottom: 8px; }
 .conflict { margin-top: 12px; color: #8c2525; font-size: 13px; line-height: 1.5; }
 .conflict:empty { display: none; }
 button:disabled { opacity: .5; cursor: not-allowed; }

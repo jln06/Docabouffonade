@@ -16,6 +16,15 @@ let profile = "";
 let csrfToken = "";
 let state = null;
 let page = "home";
+let authMode = "login";
+// « Quoi de neuf » : changer NEWS_ID à chaque évolution pour le réafficher une fois.
+const NEWS_ID = "2026-12-04";
+const NEWS = [
+  "Plus de doublons : on ne peut pas être dans deux bouffonades en même temps. La raison est indiquée.",
+  "La page « Mon groupe » explique le groupe et permet d’inviter un collègue.",
+  "La connexion et la création de compte sont séparées.",
+  "Notifications : chaque appareil affiche son état et peut être activé.",
+];
 let noticeTimer;
 
 function showError(message) {
@@ -55,6 +64,7 @@ async function refresh() {
     if (!pushActive) await subscribePush();
     deliverNotifications();
     render();
+    if (localStorage.getItem("bouffonade-news") !== NEWS_ID) showNews();
   } catch (error) {
     // Seul un refus du serveur (401) déconnecte. Une coupure (réveil du téléphone, serveur qui
     // redémarre) ne doit pas afficher la connexion : on garde l'écran et on réessaie.
@@ -280,6 +290,7 @@ function section(title, events, empty) {
 function render() {
   $("#profile-name").textContent = profile;
   $("#profile-top").textContent = profile;
+  $("#group-title").textContent = `Groupe ${state.group.name}`;
   $("#more-profile-name").textContent = `Connecté·e en tant que ${profile}`;
   const pending = state.events.filter((event) => event.status !== "finished" &&
     event.invitees.some((item) => same(item.name, profile) && item.status === "pending"));
@@ -313,7 +324,7 @@ function render() {
           <span class="rank-duration">${escapeHtml(formatDuration(person.milliseconds))}</span></li>`).join("")}</ol>`
       : '<div class="empty">Le classement apparaîtra dès que des bouffonades auront commencé.</div>';
   } else if (page === "colleagues") {
-    $("#page-title").textContent = "Collègues 👥";
+    $("#page-title").textContent = "Mon groupe 👥";
     $("#page-description").textContent = "Fais-leur signe ou ajoute-les directement à une bouffonade en cours.";
     const others = state.people.filter((person) => !same(person, profile));
     const online = others.filter((person) => state.onlineUsers.some((item) => same(item, person)));
@@ -326,8 +337,11 @@ function render() {
         <button type="button" class="secondary" data-action="add-to-bouffonade" data-target="${escapeHtml(personName)}">+ Ajouter à une bouffonade</button>
       </div></div></article>`;
     $("#content").innerHTML = `
-      <section class="card settings"><h2>Groupe ${escapeHtml(state.group.name)}</h2>
-        <p>Code à donner à ceux qui doivent te rejoindre : <strong class="group-code">${escapeHtml(state.group.code)}</strong></p></section>
+      <section class="card settings"><h2>${escapeHtml(state.group.name)} · ${state.people.length} membre${state.people.length > 1 ? "s" : ""}</h2>
+        <p class="hint">Ton groupe est un espace privé : seuls ses membres voient ses bouffonades, son classement, et peuvent s’inviter.</p>
+        <p>Code du groupe : <strong class="group-code">${escapeHtml(state.group.code)}</strong></p>
+        <div class="actions"><button type="button" class="secondary" data-copy="code">Copier le code</button>
+          <button type="button" class="secondary" data-copy="invite">Copier un message d’invitation</button></div></section>
       <div class="section-heading"><h2>En ligne</h2><span class="count">${online.length}</span></div>
       ${online.length ? `<div class="cards">${online.map((person) => colleagueCard(person, true)).join("")}</div>` : '<div class="empty">Personne d’autre n’est en ligne pour le moment.</div>'}
       <div class="section-heading"><h2>Hors ligne</h2><span class="count">${offline.length}</span></div>
@@ -404,33 +418,65 @@ function render() {
   }
 }
 
+function setAuthMode(mode) {
+  authMode = mode;
+  const register = mode === "register";
+  document.querySelectorAll("[data-auth]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.auth === mode);
+    button.setAttribute("aria-pressed", String(button.dataset.auth === mode));
+  });
+  $("#register-fields").hidden = !register;
+  $("#password-hint").hidden = !register;
+  $("#password").autocomplete = register ? "new-password" : "current-password";
+  $("#auth-submit").textContent = register ? "Créer mon compte" : "Se connecter";
+}
+document.querySelectorAll("[data-auth]").forEach((button) => button.addEventListener("click", () => setAuthMode(button.dataset.auth)));
+
+const joining = () => $('input[name="group-mode"]:checked').value === "join";
+document.querySelectorAll('input[name="group-mode"]').forEach((input) => input.addEventListener("change", () => {
+  $("#join-field").hidden = !joining();
+  $("#create-field").hidden = joining();
+}));
+
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const account = { name: $("#full-name").value, password: $("#password").value };
+  if (authMode === "register") {
+    if (!account.name.trim().includes(" ")) return showError("Indique ton prénom et ton nom.");
+    const groupCode = joining() ? $("#group-code").value.trim() : "";
+    const groupName = joining() ? "" : $("#group-name").value.trim();
+    if (!groupCode && !groupName) return showError(joining() ? "Saisis le code du groupe." : "Donne un nom à ton groupe.");
+    Object.assign(account, { groupCode, groupName });
+  }
   try {
-    await request("api/login", { name: $("#full-name").value, password: $("#password").value });
+    await request(authMode === "register" ? "api/register" : "api/login", account);
     $("#password").value = "";
+    setAuthMode("login");
     await refresh();
   } catch (error) { showError(error.message); }
 });
 
-$("#register-button").addEventListener("click", async () => {
-  const fullName = $("#full-name").value;
-  const password = $("#password").value;
-  if (fullName.trim().length < 3 || !fullName.includes(" ")) {
-    showError("Indique ton prénom et ton nom.");
-    return;
-  }
-  if (password.length < 8) {
-    showError("Choisis un mot de passe d’au moins 8 caractères.");
-    return;
-  }
+function showNews() {
+  $("#news-list").innerHTML = NEWS.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+  localStorage.setItem("bouffonade-news", NEWS_ID);
+  if (!$("#news-dialog").open) $("#news-dialog").showModal();
+}
+document.querySelectorAll("[data-news]").forEach((button) => button.addEventListener("click", () => {
+  $("#more-menu").close();
+  showNews();
+}));
+
+$("#content").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy]");
+  if (!button) return;
+  const text = button.dataset.copy === "code" ? state.group.code :
+    `Rejoins-moi sur DOCA Bouffonade : ${document.baseURI}\nChoisis « Créer un compte » puis « Rejoindre mes collègues », avec le code ${state.group.code}.`;
   try {
-    await request("api/register", {
-      name: fullName, password, groupCode: $("#group-code").value, groupName: $("#group-name").value,
-    });
-    $("#password").value = "";
-    await refresh();
-  } catch (error) { showError(error.message); }
+    await navigator.clipboard.writeText(text);
+    showError("Copié.");
+  } catch {
+    showError("Copie impossible : recopie le code à la main.");
+  }
 });
 
 async function logout() {
