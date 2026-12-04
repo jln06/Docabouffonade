@@ -18,8 +18,9 @@ let state = null;
 let page = "home";
 let authMode = "login";
 // « Quoi de neuf » : changer NEWS_ID à chaque évolution pour le réafficher une fois.
-const NEWS_ID = "2026-12-04";
+const NEWS_ID = "2026-12-04-b";
 const NEWS = [
+  "Tu peux changer de groupe depuis la page « Mon groupe », avec le code du nouveau.",
   "Plus de doublons : on ne peut pas être dans deux bouffonades en même temps. La raison est indiquée.",
   "La page « Mon groupe » explique le groupe et permet d’inviter un collègue.",
   "La connexion et la création de compte sont séparées.",
@@ -341,7 +342,8 @@ function render() {
         <p class="hint">Ton groupe est un espace privé : seuls ses membres voient ses bouffonades, son classement, et peuvent s’inviter.</p>
         <p>Code du groupe : <strong class="group-code">${escapeHtml(state.group.code)}</strong></p>
         <div class="actions"><button type="button" class="secondary" data-copy="code">Copier le code</button>
-          <button type="button" class="secondary" data-copy="invite">Copier un message d’invitation</button></div></section>
+          <button type="button" class="secondary" data-copy="invite">Copier un message d’invitation</button>
+          <button type="button" class="secondary" data-change-group>Changer de groupe</button></div></section>
       <div class="section-heading"><h2>En ligne</h2><span class="count">${online.length}</span></div>
       ${online.length ? `<div class="cards">${online.map((person) => colleagueCard(person, true)).join("")}</div>` : '<div class="empty">Personne d’autre n’est en ligne pour le moment.</div>'}
       <div class="section-heading"><h2>Hors ligne</h2><span class="count">${offline.length}</span></div>
@@ -454,6 +456,23 @@ $("#login-form").addEventListener("submit", async (event) => {
     setAuthMode("login");
     await refresh();
   } catch (error) { showError(error.message); }
+});
+
+$("#content").addEventListener("click", (event) => {
+  if (!event.target.closest("[data-change-group]")) return;
+  $("#group-form").reset();
+  $("#group-warning").textContent = "";
+  $("#group-dialog").showModal();
+});
+
+$("#group-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request("api/change-group", { groupCode: $("#new-group-code").value });
+    $("#group-dialog").close();
+    await refresh();
+    showError(`Tu as rejoint le groupe ${state.group.name}.`);
+  } catch (error) { $("#group-warning").textContent = error.message; }
 });
 
 function showNews() {
@@ -710,20 +729,34 @@ $("#create-form").addEventListener("submit", async (event) => {
   }
 });
 
+// prompt() n'existe pas dans l'appli Windows (Electron) : on choisit dans une fenêtre de la page.
+function choose(title, items, label) {
+  const dialog = $("#choose-dialog");
+  $("#choose-title").textContent = title;
+  $("#choose-list").innerHTML = items.map((item, index) =>
+    `<button type="button" class="secondary wide" data-choice="${index}">${escapeHtml(label(item))}</button>`).join("");
+  return new Promise((resolve) => {
+    let chosen = null;
+    $("#choose-list").onclick = (click) => {
+      const button = click.target.closest("[data-choice]");
+      if (!button) return;
+      chosen = items[Number(button.dataset.choice)];
+      dialog.close();
+    };
+    dialog.addEventListener("close", () => resolve(chosen), { once: true });
+    dialog.showModal();
+  });
+}
+
 async function addToBouffonade(targetName) {
   const mine = state.events.filter((event) => event.status !== "finished" && same(event.organizer, profile));
   if (!mine.length) {
     showError("Tu n’organises aucune bouffonade en cours. Crée-en une d’abord.");
     return;
   }
-  let chosen = mine[0];
-  if (mine.length > 1) {
-    const list = mine.map((event, index) => `${index + 1}. ${event.title || "Bouffonade"} — ${event.location}`).join("\n");
-    const answer = prompt(`Quelle bouffonade ?\n${list}`, "1");
-    if (answer === null) return;
-    chosen = mine[Number(answer) - 1];
-    if (!chosen) { showError("Choix invalide."); return; }
-  }
+  const chosen = mine.length > 1 ? await choose("Quelle bouffonade ?", mine,
+    (event) => `${event.title || "Bouffonade"} — ${event.location} · ${dateTime(event.start)}`) : mine[0];
+  if (!chosen) return;
   try {
     await request("api/invite", { id: chosen.id, invitee: targetName });
     await refresh();
@@ -749,7 +782,12 @@ $("#content").addEventListener("click", async (event) => {
     payload.minutes = Number(button.dataset.minutes);
   }
   if (action === "invite") {
-    const value = prompt("Prénom et nom du collègue à inviter :");
+    const target = state.events.find((item) => item.id === button.dataset.id);
+    const candidates = state.people.filter((person) => !same(person, profile) &&
+      !target.participants.some((item) => same(item, person)) &&
+      !target.invitees.some((item) => same(item.name, person) && item.status === "pending"));
+    if (!candidates.length) return showError("Tout le groupe participe déjà ou est déjà invité.");
+    const value = await choose("Qui inviter ?", candidates, (person) => person);
     if (value === null) return;
     payload.invitee = value;
   }

@@ -19,7 +19,7 @@
   </div>
   <div id="login" class="login" hidden>
     <form id="login-form" class="login-card">
-      <div class="logo">✦</div>
+      <img class="logo logo-large" src="icon-192.png" alt="">
       <h1>DOCA Bouffonade</h1>
       <p>La pause qui rassemble.</p>
       <div class="tabs">
@@ -44,7 +44,7 @@
   </div>
   <div id="application" class="layout" hidden>
     <aside class="sidebar">
-      <div class="brand"><span class="logo">✦</span><span>DOCA<br>Bouffonade<small>La pause qui rassemble</small></span></div>
+      <div class="brand"><img class="logo" src="icon-192.png" alt=""><span>DOCA<br>Bouffonade<small>La pause qui rassemble</small></span></div>
       <nav class="navigation" aria-label="Navigation">
         <button data-page="home" class="nav-button active">⌂ &nbsp; Accueil</button>
         <button data-page="invitations" class="nav-button">✉ &nbsp; Invitations <span class="badge" id="invite-count"></span></button>
@@ -56,7 +56,7 @@
       <div class="sidebar-bottom"><button type="button" class="link-button" data-news>✨ Quoi de neuf</button><span id="profile-name"></span><button id="change-profile" class="link-button" type="button">Se déconnecter</button></div>
     </aside>
     <main>
-      <div class="topbar"><span id="group-title">Votre espace convivial</span><span id="profile-top"></span></div>
+      <div class="topbar"><img class="logo topbar-logo" src="icon-192.png" alt=""><span id="group-title">Votre espace convivial</span><span id="profile-top"></span></div>
       <div class="heading"><div><h1 id="page-title">Les bouffonades 👋</h1><p id="page-description">Une pause, une rencontre, et c’est parti pour la bouffonade.</p></div><button id="open-create" class="primary" type="button">+ Envie de bouffonner ?</button></div>
       <div id="filters" class="filters">
         <label>Bâtiment<select id="filter-building"><option value="">Tous</option><option>Iéna</option><option>Wagram</option><option>Autre</option></select></label>
@@ -88,6 +88,20 @@
     <div class="dialog-heading"><div><h2>Quoi de neuf ✨</h2></div><button type="button" class="close" data-close="news-dialog" aria-label="Fermer">×</button></div>
     <ul id="news-list"></ul>
     <button type="button" class="primary wide" data-close="news-dialog">J’ai compris</button>
+  </dialog>
+  <dialog id="choose-dialog">
+    <div class="dialog-heading"><div><h2 id="choose-title">Choisir</h2></div><button type="button" class="close" data-close="choose-dialog" aria-label="Fermer">×</button></div>
+    <div id="choose-list" class="more-list"></div>
+  </dialog>
+  <dialog id="group-dialog">
+    <form id="group-form">
+      <div class="dialog-heading"><div><h2>Changer de groupe</h2></div><button type="button" class="close" data-close="group-dialog" aria-label="Fermer">×</button></div>
+      <p class="hint">Un compte appartient à un seul groupe : tu quitteras l’actuel. Ton historique y reste, et tes invitations en attente seront refusées. Pour revenir, il te faudra son code.</p>
+      <label for="new-group-code">Code du groupe à rejoindre</label>
+      <input id="new-group-code" required maxlength="20" autocomplete="off" autocapitalize="characters">
+      <p id="group-warning" class="conflict" role="alert"></p>
+      <button class="primary wide" type="submit">Rejoindre ce groupe</button>
+    </form>
   </dialog>
   <dialog id="create-dialog">
     <form id="create-form">

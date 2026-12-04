@@ -524,6 +524,34 @@ function handlePost(route, body, actor, token) {
     save(next);
     return { ok: true };
   }
+  if (route === "/api/change-group") {
+    const identifier = "group:" + key(actor);
+    const wait = loginDelay(identifier);
+    if (wait > 0) throw httpError(429, `Trop de tentatives. Réessayez dans ${Math.ceil(wait / 1000)} s.`);
+    const code = text(body.groupCode, 20, "Code de groupe").replace(/[\s-]/g, "").toUpperCase();
+    const group = next.groups.find((item) => item.code === code);
+    if (!group) {
+      recordLoginFailure(identifier); // freine la recherche de codes au hasard
+      throw httpError(403, "Code de groupe inconnu.");
+    }
+    clearLoginFailures(identifier);
+    if (group.id === groupId) throw httpError(409, "Tu es déjà dans ce groupe.");
+    const mine = (person) => key(person) === key(actor);
+    const open = next.events.filter((item) => item.groupId === groupId && status(item) !== "finished");
+    const busy = open.find((item) => item.participants.some(mine));
+    if (busy) {
+      throw httpError(409, `Termine ou quitte d’abord « ${busy.title || "Bouffonade"} » (${busy.location}) avant de changer de groupe.`);
+    }
+    // Les invitations en attente de l'ancien groupe sont refusées ; l'historique y reste.
+    for (const item of open) {
+      for (const invitation of item.invitees) {
+        if (mine(invitation.name) && invitation.status === "pending") invitation.status = "declined";
+      }
+    }
+    findAccount(next, actor).groupId = group.id;
+    save(next);
+    return { ok: true };
+  }
   if (route === "/api/read-notifications") {
     for (const item of next.notifications) {
       if (key(item.person) === key(actor)) item.read = true;

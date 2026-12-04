@@ -7,7 +7,9 @@ button { cursor: pointer; }
 .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
 .sidebar { display: flex; flex-direction: column; padding: 28px 16px; background: #eaeef5; border-right: 1px solid #d8dee9; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 7px; font-weight: 750; line-height: 1.15; }
-.logo { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #2f6fea; color: white; font-size: 21px; }
+.logo { display: inline-block; width: 40px; height: 40px; flex: 0 0 auto; border-radius: 12px; }
+.logo-large { width: 72px; height: 72px; border-radius: 18px; }
+.topbar-logo { display: none; width: 32px; height: 32px; border-radius: 9px; }
 .brand small { display: block; margin-top: 3px; color: #5d6a80; font-size: 11px; font-weight: 500; }
 .navigation { display: grid; gap: 6px; margin-top: 42px; }
 .nav-button { padding: 11px 13px; border: 0; border-radius: 9px; background: transparent; text-align: left; color: #5d6a80; font-size: 14px; font-weight: 600; }
@@ -35,6 +37,7 @@ h3 { font-size: 16px; }
 .count, .hint { color: #5d6a80; font-size: 12px; }
 .cards { display: grid; gap: 12px; }
 .notice-banner { margin-bottom: 22px; }
+.more-list { display: grid; gap: 10px; margin-top: 18px; }
 .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px; }
 .tabs .active { background: #dde6f7; border-color: #2f6fea; }
 .login-card label { margin-top: 12px; }
@@ -64,8 +67,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .weekly-tile strong { display: block; margin-top: 5px; font-size: 16px; }
 .winner { margin-bottom: 16px; padding: 18px; background: #fff7dd; border: 1px solid #f1dfaa; border-radius: 14px; line-height: 1.5; }
 .settings { display: grid; gap: 12px; margin-bottom: 20px; }
-.check { display: flex; align-items: center; gap: 10px; color: #1a2030; font-size: 14px; font-weight: 400; }
-.check input { width: auto; margin: 0; }
+.check { display: flex; align-items: flex-start; gap: 10px; color: #1a2030; font-size: 14px; font-weight: 400; line-height: 20px; }
+.check input { flex: 0 0 18px; width: 18px; height: 18px; margin: 1px 0 0; padding: 0; }
 .alert-item { display: grid; gap: 6px; }
 .alert-item.unread { border-color: #2f6fea; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -114,6 +117,9 @@ dialog .hint { margin-top: 14px; line-height: 1.5; }
 .mobile-nav { display: none; }
 @media (max-width: 700px) {
   .layout { display: block; }
+  .topbar { justify-content: flex-start; gap: 10px; }
+  .topbar-logo { display: inline-block; }
+  .topbar #profile-top { margin-left: auto; text-align: right; }
   .sidebar { display: none; }
   main { padding: 22px 16px 90px; }
   .heading { display: block; margin: 30px 0 22px; }
