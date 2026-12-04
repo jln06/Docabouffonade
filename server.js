@@ -189,6 +189,27 @@ function status(event) {
   return Date.parse(event.start) > now ? "planned" : "active";
 }
 
+// --- Doublons --------------------------------------------------------------
+// Une personne ne peut pas participer à deux bouffonades qui se chevauchent.
+// Les invitations en attente ne comptent pas : seule la participation occupe.
+
+const hour = (value) => new Date(value).toLocaleString("fr-FR",
+  { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+function refuseOverlap(events, people, start, end, ignoredId) {
+  const reasons = [];
+  for (const person of people) {
+    const other = events.find((item) => item.id !== ignoredId && status(item) !== "finished" &&
+      Date.parse(item.start) < end && start < Date.parse(item.end) &&
+      item.participants.some((participant) => key(participant) === key(person)));
+    if (other) {
+      reasons.push(`${person} participe déjà à « ${other.title || "Bouffonade"} » (${other.location}, ` +
+        `du ${hour(other.start)} au ${hour(other.end)})`);
+    }
+  }
+  if (reasons.length) throw httpError(409, `Impossible : ${reasons.join(" ; ")}.`);
+}
+
 // --- Comptes et mots de passe ---------------------------------------------
 
 function hashPassword(password, salt = crypto.randomBytes(16)) {
@@ -528,6 +549,7 @@ function handlePost(route, body, actor, token) {
         invitees.push({ name: invitee, status: "pending" });
       }
     }
+    refuseOverlap(next.events, [actor, ...invitees.map((item) => item.name)], start, start + duration * 60000);
     const event = {
       id: crypto.randomUUID(), title, location, organizer: actor,
       start: new Date(start).toISOString(),
@@ -551,6 +573,7 @@ function handlePost(route, body, actor, token) {
   const invitation = event.invitees.find((item) => key(item.name) === key(actor));
   if (route === "/api/join") {
     if (!isParticipant) {
+      refuseOverlap(next.events, [actor], Date.parse(event.start), Date.parse(event.end), event.id);
       for (const person of event.participants) {
         notify(next, person, "joins", `${actor} rejoint la bouffonade à ${event.location}.`);
       }
@@ -584,7 +607,10 @@ function handlePost(route, body, actor, token) {
     event.end = new Date().toISOString();
   } else if (route === "/api/extend") {
     if (!isOrganizer) throw new Error("Seul l'organisateur peut prolonger la bouffonade.");
-    event.end = new Date(Date.parse(event.end) + minutes(body.minutes) * 60000).toISOString();
+    const end = Date.parse(event.end) + minutes(body.minutes) * 60000;
+    // Seul le temps ajouté est contrôlé.
+    refuseOverlap(next.events, event.participants, Date.parse(event.end), end, event.id);
+    event.end = new Date(end).toISOString();
   } else if (route === "/api/invite") {
     if (!isOrganizer) throw new Error("Seul l'organisateur peut inviter des collègues.");
     const invitee = name(body.invitee);
@@ -592,6 +618,7 @@ function handlePost(route, body, actor, token) {
     if (key(invitee) === key(actor) || event.participants.some((item) => key(item) === key(invitee))) {
       throw new Error("Cette personne participe déjà.");
     }
+    refuseOverlap(next.events, [invitee], Date.parse(event.start), Date.parse(event.end), event.id);
     const previous = event.invitees.find((item) => key(item.name) === key(invitee));
     if (previous?.status === "pending") throw new Error("Cette personne est déjà invitée.");
     if (previous) previous.status = "pending";

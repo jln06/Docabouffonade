@@ -204,6 +204,30 @@ function formatDuration(milliseconds) {
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min` : `${minutes} min`;
 }
 
+// Même règle que le serveur (qui tranche) : sert à prévenir avant de valider.
+function overlap(person, start, end, ignoredId) {
+  return state.events.find((item) => item.id !== ignoredId && Date.parse(item.end) > Date.now() &&
+    Date.parse(item.start) < end && start < Date.parse(item.end) &&
+    item.participants.some((participant) => same(participant, person)));
+}
+
+function overlapReason(subject, other) {
+  return `${subject} déjà à « ${other.title || "Bouffonade"} » (${other.location}, ` +
+    `${dateTime(other.start)} → ${dateTime(other.end)})`;
+}
+
+function checkCreateConflicts() {
+  if (!state) return;
+  const start = $("#start-mode").value === "now" ? Date.now() : Date.parse($("#start").value);
+  const end = start + Number($("#duration").value) * 60000;
+  const reasons = [profile, ...selectedInvitees].map((person) => {
+    const other = overlap(person, start, end);
+    return other && overlapReason(same(person, profile) ? "Tu participes" : `${person} participe`, other);
+  }).filter(Boolean);
+  $("#create-warning").textContent = reasons.length ? `Impossible : ${reasons.join(" ; ")}.` : "";
+  $("#create-form button[type=submit]").disabled = reasons.length > 0;
+}
+
 function card(event) {
   const organizer = same(event.organizer, profile);
   const participant = event.participants.some((person) => same(person, profile));
@@ -212,13 +236,16 @@ function card(event) {
   const type = types[event.type] || ["💬", "Type non précisé"];
   const action = (actionName, text, extra = "", minutes = "") => `<button type="button" class="secondary ${extra}" data-action="${actionName}" data-id="${escapeHtml(event.id)}" ${minutes ? `data-minutes="${minutes}"` : ""}>${text}</button>`;
   let buttons = "";
+  let blocked = "";
   if (event.status !== "finished") {
     if (organizer) {
       buttons = action("invite", "Inviter") + [5, 10, 15].map((value) => action("extend", `+ ${value} min`, "", value)).join("") + action("end", "Terminer", "danger");
     } else if (participant) {
       buttons = action("leave", "Quitter");
     } else {
-      buttons = action("join", "Rejoindre");
+      const other = overlap(profile, Date.parse(event.start), Date.parse(event.end), event.id);
+      if (other) blocked = `<p class="conflict">Tu ne peux pas rejoindre : ${escapeHtml(overlapReason("tu participes", other))}.</p>`;
+      buttons = other ? '<button type="button" class="secondary" disabled>Rejoindre</button>' : action("join", "Rejoindre");
       if (invitation?.status === "pending") buttons += action("decline", "Décliner");
     }
   }
@@ -241,7 +268,7 @@ function card(event) {
       <span>Organisée par ${escapeHtml(event.organizer)}</span></div>
     <div class="card-bottom"><span class="people participant-list">Participants :<br>${people}</span>
       <div class="actions">${buttons}</div></div>
-    ${statusControl}
+    ${blocked}${statusControl}
     </article>`;
 }
 
@@ -557,6 +584,7 @@ function filterInvitees() {
 function chooseInvitee(personName) {
   selectedInvitees.push(personName);
   renderInviteeChips();
+  checkCreateConflicts();
   inviteeInput.value = "";
   showInviteeOptions(false);
   inviteeInput.focus();
@@ -589,6 +617,7 @@ inviteeChips.addEventListener("click", (event) => {
   if (!button) return;
   selectedInvitees = selectedInvitees.filter((personName) => personName !== button.dataset.removeInvitee);
   renderInviteeChips();
+  checkCreateConflicts();
 });
 document.addEventListener("click", (event) => {
   if (!inviteePicker.contains(event.target)) showInviteeOptions(false);
@@ -608,6 +637,10 @@ $("#start-mode").addEventListener("change", () => {
   $("#start").required = later;
 });
 
+$("#create-form").addEventListener("input", checkCreateConflicts);
+$("#create-form").addEventListener("change", checkCreateConflicts);
+$("#open-create").addEventListener("click", checkCreateConflicts);
+
 $("#create-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
@@ -625,7 +658,10 @@ $("#create-form").addEventListener("submit", async (event) => {
     $("#start").required = false;
     page = "home";
     await refresh();
-  } catch (error) { showError(error.message); }
+  } catch (error) {
+    // La fenêtre masque le message général : la raison s'affiche dans le formulaire.
+    $("#create-warning").textContent = error.message;
+  }
 });
 
 async function addToBouffonade(targetName) {

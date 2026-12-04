@@ -35,6 +35,9 @@ h3 { font-size: 16px; }
 .count, .hint { color: #5d6a80; font-size: 12px; }
 .cards { display: grid; gap: 12px; }
 .notice-banner { margin-bottom: 22px; }
+.conflict { margin-top: 12px; color: #8c2525; font-size: 13px; line-height: 1.5; }
+.conflict:empty { display: none; }
+button:disabled { opacity: .5; cursor: not-allowed; }
 .update-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 12px 16px; background: #fff7dd; border-bottom: 1px solid #f1dfaa; font-size: 14px; overflow-wrap: anywhere; }
 .update-banner a { text-decoration: none; }
 .card, .empty { background: white; border: 1px solid #d8dee9; border-radius: 14px; padding: 19px; }
